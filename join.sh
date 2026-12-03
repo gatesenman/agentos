@@ -61,6 +61,10 @@ fi
 
 [ -n "$SERVER" ] && [ -n "$TOKEN" ] || { echo "--server and --token are required" >&2; usage; }
 SERVER=${SERVER%/}
+case "$SERVER" in
+  http://*|https://*) ;;
+  *) echo "invalid --server: must be an http or https URL" >&2; exit 1 ;;
+esac
 URL="$SERVER/download/agentos-$OS-$ARCH"
 
 mkdir -p "$DIR"
