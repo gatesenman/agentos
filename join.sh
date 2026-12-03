@@ -65,6 +65,12 @@ case "$SERVER" in
   http://*|https://*) ;;
   *) echo "invalid --server: must be an http or https URL" >&2; exit 1 ;;
 esac
+# Newlines or other control characters in token/name would break EnvironmentFile / plist
+cleaned=$(printf '%s' "$TOKEN$NAME" | tr -d '\n\r')
+if [ "$cleaned" != "$TOKEN$NAME" ]; then
+  echo "invalid --token/--name: control characters are not allowed" >&2
+  exit 1
+fi
 URL="$SERVER/download/agentos-$OS-$ARCH"
 
 mkdir -p "$DIR"
