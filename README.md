@@ -1,93 +1,52 @@
 # AgentOS
 
-**0.1.22** · 面向智能体的操作系统与桌面环境：管理运行环境、智能体进程、文件与远程桌面，用 Go 实现。
+**English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md)
 
-## 界面截图
+An operating environment and desktop for AI agents
 
-![桌面深色界面](docs/screenshots/desktop-dark.png)
+**0.1.22** · An operating environment and desktop for agents: manage runtimes, agent processes, files, and remote desktops. Implemented in Go.
 
 *桌面深色界面 / Desktop, dark theme*
 
-![运行环境列表](docs/screenshots/desktop-envs.png)
-
 *运行环境列表 / Environment list*
-
-![智能体对话框](docs/screenshots/desktop-agent-dialog.png)
 
 *智能体对话框 / Agent dialog*
 
-![文件管理](docs/screenshots/desktop-files.png)
-
 *文件管理 / File manager*
 
-## 功能特性
-
-- 桌面客户端：环境、智能体、日志、性能与文件管理，支持深色主题与中英文界面。
-- 多种环境提供方（含 Docker 桌面镜像）与本地虚拟机相关能力，见 `docs/local-vms.md`。
-- HTTP API：环境、会话与智能体联邦等，文档在 `docs/`。
-- 可用 Makefile 一键构建桌面端与命令行组件。
-
-## 技术栈
+- Desktop client for environments, agents, logs, performance, and files; dark theme and Chinese/English UI.
+- Multiple environment providers (including Docker desktop images) and local VM support; see `docs/local-vms.md`.
+- HTTP APIs for environments, sessions, and agent federation; docs in `docs/`.
+- Makefile targets build the desktop app and CLI components.
 
 - Go 1.27+
-- 桌面端（见 `cmd/agentos-desktop`）
-- 可选 Docker 环境镜像
+- Desktop client (see cmd/agentos-desktop)
+- Optional Docker environment image
 
-## 从源码运行
-
-源码在仓库根目录。本仓库不包含安装包。
+Source is at the repository root. This repository does not include installers.
 
 ```bash
-# 依赖 Go 1.27+
 make
-# 或阅读 Makefile / README 中的具体目标
 ```
-更完整的模块与 API 说明见下方文档。
-
-## 文档
-
-- [REST API](docs/api.md)
-- [Server⇄Node 协议](docs/protocol.md)
-- [模块划分](docs/modules.md)
-- [docs/local-vms.md](docs/local-vms.md)
-- [模块说明](docs/modules.md)
-- [API](docs/api.md)
-- [本地虚拟机](docs/local-vms.md)
-- [桌面端](cmd/agentos-desktop/README.md)
-
-## 贡献
-
-欢迎通过 Issue 和 Pull Request 参与，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。参与时请遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
-
-## 许可证
-
-本仓库尚未附带 LICENSE 文件，许可证未指定。
-
----
-
-## English
-
-# AgentOS
-
-**0.1.22** · An operating environment and desktop for agents: manage runtimes, agent processes, files, and remote desktops. Implemented in Go.
+See the docs below for modules and APIs.
 
 ## Screenshots
 
 ![Desktop, dark theme](docs/screenshots/desktop-dark.png)
 
-*桌面深色界面 / Desktop, dark theme*
+*Desktop, dark theme*
 
 ![Environment list](docs/screenshots/desktop-envs.png)
 
-*运行环境列表 / Environment list*
+*Environment list*
 
 ![Agent dialog](docs/screenshots/desktop-agent-dialog.png)
 
-*智能体对话框 / Agent dialog*
+*Agent dialog*
 
 ![File manager](docs/screenshots/desktop-files.png)
 
-*文件管理 / File manager*
+*File manager*
 
 ## Features
 
@@ -96,38 +55,32 @@ make
 - HTTP APIs for environments, sessions, and agent federation; docs in `docs/`.
 - Makefile targets build the desktop app and CLI components.
 
-## Tech stack
+## Requirements
 
 - Go 1.27+
-- 桌面端（见 `cmd/agentos-desktop`）
-- 可选 Docker 环境镜像
+- Desktop (see `cmd/agentos-desktop`)
+- Optional Docker environment image
 
-## Getting started
+## Installation
 
 Source is at the repository root. This repository does not include installers.
 
 ```bash
-# Requires Go 1.27+
-make
-# Or use the specific targets documented in the Makefile / README
-```
-See the docs below for modules and APIs.
 
-## Documentation
+## Tech stack
 
-- [REST API](docs/api.md)
-- [Server⇄Node 协议](docs/protocol.md)
-- [模块划分](docs/modules.md)
-- [docs/local-vms.md](docs/local-vms.md)
-- [模块说明](docs/modules.md)
-- [API](docs/api.md)
-- [本地虚拟机](docs/local-vms.md)
-- [桌面端](cmd/agentos-desktop/README.md)
+- Go 1.27+
+- Desktop client (see cmd/agentos-desktop)
+- Optional Docker environment image
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately via [SECURITY.md](SECURITY.md). This project follows [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md), and follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) when participating.
+
+## Security
+
+Please report vulnerabilities privately via [GitHub Security Advisories](https://github.com/gatesenman/agentos/security/advisories/new). Do not open public issues for security reports. See [SECURITY.md](SECURITY.md).
 
 ## License
 
-No LICENSE file is included in this repository; the license is unspecified.
+This project is licensed under the MIT license. See the [LICENSE](LICENSE) file for details.
