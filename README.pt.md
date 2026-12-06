@@ -65,7 +65,6 @@ Consulte a documentação abaixo para módulos e APIs.
 
 O código está na raiz do repositório. Este repositório não inclui instaladores.
 
-```bash
 
 ## Stack tecnológica
 
