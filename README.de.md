@@ -65,7 +65,6 @@ Module und APIs stehen in der Dokumentation darunter.
 
 Der Quellcode liegt im Wurzelverzeichnis des Repositories. Dieses Repository enthält keine Installer.
 
-```bash
 
 ## Technik
 

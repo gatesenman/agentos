@@ -65,7 +65,6 @@ Voir la documentation ci-dessous pour les modules et les APIs.
 
 Les sources sont à la racine du dépôt. Ce dépôt ne contient pas d'installeurs.
 
-```bash
 
 ## Pile technique
 

@@ -65,7 +65,6 @@ See the docs below for modules and APIs.
 
 Source is at the repository root. This repository does not include installers.
 
-```bash
 
 ## Tech stack
 
