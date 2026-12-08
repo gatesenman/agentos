@@ -65,7 +65,6 @@ Consulte a documentação abaixo para módulos e APIs.
 
 O código está na raiz do repositório. Este repositório não inclui instaladores.
 
-
 ## Stack tecnológica
 
 - Go 1.27+
@@ -90,8 +89,3 @@ Este repositório não inclui um ficheiro LICENSE, pelo que a licença não est�
 ```bash
 curl -s https://api.github.com/repos/gatesenman/agentos/releases/latest | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('tag_name'), d.get('html_url'))"
 ```
-
-## 版权说明
-
-Copyright © 2026 gaosichun540（ken · https://x.com/gaosichun540）
-
