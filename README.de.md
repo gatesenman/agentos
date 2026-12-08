@@ -65,7 +65,6 @@ Module und APIs stehen in der Dokumentation darunter.
 
 Der Quellcode liegt im Wurzelverzeichnis des Repositories. Dieses Repository enthält keine Installer.
 
-
 ## Technik
 
 - Go 1.27+
@@ -90,8 +89,3 @@ Dieses Repository enthält keine LICENSE-Datei; die Lizenz ist daher nicht angeg
 ```bash
 curl -s https://api.github.com/repos/gatesenman/agentos/releases/latest | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('tag_name'), d.get('html_url'))"
 ```
-
-## 版权说明
-
-Copyright © 2026 gaosichun540（ken · https://x.com/gaosichun540）
-
