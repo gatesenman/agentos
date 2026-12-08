@@ -78,7 +78,6 @@ make
 
 源碼在倉庫根目錄。本倉庫不包含安裝包。
 
-
 ## 技術棧
 
 - Go 1.27+
@@ -107,8 +106,3 @@ make
 ```bash
 curl -s https://api.github.com/repos/gatesenman/agentos/releases/latest | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('tag_name'), d.get('html_url'))"
 ```
-
-## 版权说明
-
-Copyright © 2026 gaosichun540（ken · https://x.com/gaosichun540）
-
