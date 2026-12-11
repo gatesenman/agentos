@@ -39,6 +39,28 @@ func TestUbuntuSeedContent(t *testing.T) {
 	}
 }
 
+func TestUbuntuQEMUSeedPowersOffForDiskBoot(t *testing.T) {
+	p := testParams()
+	p.QEMUInstall = true
+	files, err := UbuntuSeed(p, "i1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userData := string(files[0].Data)
+	for _, want := range []string{"test -f /target/var/lib/agentos/installed", "AgentOS-QEMU-Install-Finished", "shutdown: poweroff"} {
+		if !strings.Contains(userData, want) {
+			t.Errorf("user-data lacks %q", want)
+		}
+	}
+	script, err := render("setup", ubuntuSetupScript, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), "systemctl enable agentos-packages.service") || strings.Contains(string(script), "timeout 1200") {
+		t.Fatal("guest packages must be enabled for first boot")
+	}
+}
+
 func TestWindowsAndFedoraSeedContent(t *testing.T) {
 	p := testParams()
 	files, err := WindowsSeed(p, nil)

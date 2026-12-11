@@ -171,6 +171,22 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	if c.Backend == "" && d.Backend != "" {
 		c.Backend = d.Backend
 	}
+	useQEMU := c.usingQEMU()
+	if !useQEMU && d.Backend == BackendQEMUWSL {
+		return fmt.Errorf("%w: 该虚拟机使用 Hyper-V / this VM requires Hyper-V", errNotAvailable)
+	}
+	if useQEMU {
+		c.Backend = BackendQEMUWSL
+		if c.WSLDistro == "" {
+			if d.Backend != BackendQEMUWSL {
+				d = detectQEMUWSL(ctx)
+				if !d.Available {
+					return fmt.Errorf("%w: %s", errNotAvailable, d.Reason)
+				}
+			}
+			c.WSLDistro = d.wslDistro
+		}
+	}
 	if c.VMName == "" {
 		c.VMName = "agentos-" + sanitizeName(rec.ID)
 		if rec.Name != "" {
@@ -190,10 +206,15 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 			env.SaveConfig(ctx, r)
 		}
 	}
-	save(map[string]any{"vm_name": c.VMName, "vhd_path": c.VHDPath, "store_root": c.StoreRoot, "phase": PhaseDownload, "backend": c.Backend})
+	initial := map[string]any{"vm_name": c.VMName, "vhd_path": c.VHDPath, "store_root": c.StoreRoot, "backend": c.Backend}
+	if useQEMU {
+		initial["wsl_distro"] = c.WSLDistro
+	} else {
+		initial["phase"] = PhaseDownload
+	}
+	save(initial)
 
-	if c.usingQEMU() || d.Backend == BackendQEMUWSL {
-		c.Backend = BackendQEMUWSL
+	if useQEMU {
 		return provider{}.createQEMUWSL(ctx, rec, &c, save)
 	}
 
@@ -364,6 +385,7 @@ func buildSeed(ctx context.Context, c Config, envID, path string) error {
 		AuthorizedKey: c.SSHPublicKey, HostKeyPriv: c.HostKeyPrivate, HostKeyPub: hostKeyPublic(c),
 		Locale: "zh_CN.UTF-8", WinLocale: "zh-CN", TimeZone: "Asia/Shanghai", WinTimeZone: "China Standard Time",
 		VNCPort: c.VNCPort, FedoraRel: FedoraRelease, Proxy: strings.TrimSpace(c.InstallProxy),
+		QEMUInstall: c.usingQEMU(),
 	}
 	if !c.zh() {
 		p.Locale, p.WinLocale = "en_US.UTF-8", "en-US"

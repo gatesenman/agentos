@@ -1,6 +1,6 @@
 // 环境 (home) page (owned by M6): grouped environment list + detail pane with
 // tabs 概览/智能体/终端/文件/桌面/日志/性能. Routes: #/envs[/:id[/:tab]].
-import { vmProgressCard, vmAccessCard, vmPreview, vmInstalling, openNative } from '../components/vm-panel.js';
+import { vmProgressCard, vmAccessCard, vmPreview, vmInstalling, openNative, usesQEMU } from '../components/vm-panel.js';
 import { h, icon, toast, confirmDialog, promptDialog, dialog, fmtTime, ago, fmtPct, fmtBytes } from '../util.js';
 import { api, MOCK } from '../api.js';
 import { t, getLang } from '../i18n.js';
@@ -17,6 +17,14 @@ const TAB_ICON = { overview: 'info', agents: 'bot', terminal: 'terminal', files:
 const enc = encodeURIComponent;
 const isBuiltin = (e) => e?.labels?.builtin === 'true' || e?.labels?.builtin === true;
 const canLifecycle = (e) => hasCap(e, 'lifecycle') && !e.legacy && !isBuiltin(e);
+const needsVMISO = (e) => e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true');
+
+function desktopMode(e) {
+  if (needsVMISO(e) && e.busy !== 'provisioning') return 'needs-iso';
+  if (e.state === 'running' && e.busy !== 'provisioning') return 'console';
+  if (vmInstalling(e)) return 'installing';
+  return 'offline';
+}
 
 function tabState(e, id) {
   const need = { agents: () => hasCap(e, 'agents') && e.node_id, terminal: () => hasCap(e, 'exec'), files: () => hasCap(e, 'files'),
@@ -33,8 +41,19 @@ function patchBusy(e, busy) {
 export const envActions = {
   async start(e) {
     patchBusy(e, 'starting');
-    try { await api('POST', `/envs/${enc(e.id)}/start`); toast(t('envs.started', { name: e.name })); }
+    try {
+      const result = await api('POST', `/envs/${enc(e.id)}/start`);
+      toast(t(result?.busy === 'provisioning' ? 'vm.resumingISO' : 'envs.started', { name: e.name }));
+    }
     catch (x) { patchBusy(e, ''); toast(x.message, true); }
+  },
+  async continueISO(e) {
+    const path = await promptDialog({ title: t('vm.selectISO'), label: 'ISO', value: e.config?.iso_path || '', okText: t('vm.resumeISO') });
+    if (path == null) return;
+    try {
+      const saved = await api('PATCH', `/envs/${enc(e.id)}`, { config: { iso_path: path.trim() } });
+      await envActions.start(saved);
+    } catch (x) { toast(x.message, true); }
   },
   async stop(e) {
     if (!(await confirmDialog({ title: t('envs.stopTitle'), message: t('envs.stopMsg', { name: e.name }), okText: t('cmd.stop') }))) return;
@@ -57,7 +76,15 @@ export const envActions = {
   async editConfig(e) {
     const provs = await providers().catch(() => []);
     const p = provs.find((x) => x.type === e.provider);
-    const schema = p?.config_schema || {};
+    let schema = p?.config_schema || {};
+    if (usesQEMU(e)) {
+      const editable = needsVMISO(e) ? new Set(['iso_path', 'iso_url']) : new Set();
+      const properties = Object.fromEntries(Object.entries(schema.properties || {}).map(([key, prop]) =>
+        [key, editable.has(key) ? prop : { ...prop, readOnly: true }]));
+      schema = { ...schema, properties };
+    } else if (e.provider === 'hyperv' && schema.properties?.store_root) {
+      schema = { ...schema, properties: { ...schema.properties, store_root: { ...schema.properties.store_root, readOnly: true } } };
+    }
     const secrets = new Set(e.secrets_set || []);
     const form = schemaForm(schema, e.config || {}, { secretsSaved: secrets });
     const labels = h('input', { class: 'mono', value: Object.entries(e.labels || {}).filter(([k]) => k !== 'builtin').map(([k, v]) => `${k}=${v}`).join(', ') });
@@ -78,13 +105,18 @@ export const envActions = {
     const extra = h('label', { class: 'chk', style: 'margin-top:12px' }, purge, t('envs.purge'));
     const ok = await confirmDialog({ title: t('envs.deleteTitle'), message: one ? t('envs.deleteMsg', { name: list[0].name }) : t('envs.deleteMany', { n: list.length }), danger: true, okText: t('cmd.delete'), extra });
     if (!ok) return;
+    let deleted = 0;
     for (const e of list) {
       patchBusy(e, 'deleting');
-      try { await api('DELETE', `/envs/${enc(e.id)}` + (purge.checked ? '?purge=1' : '')); }
+      try {
+        await api('DELETE', `/envs/${enc(e.id)}` + (purge.checked ? '?purge=1' : ''));
+        deleted++;
+        store.envs = store.envs.filter((x) => x.id !== e.id);
+        notify();
+      }
       catch (x) { patchBusy(e, ''); toast(`${e.name}: ${x.message}`, true); }
     }
-    toast(t('envs.deleted', { n: list.length }));
-    if (!store.legacy) { store.envs = store.envs.filter((x) => !list.some((d) => d.id === x.id)); }
+    if (deleted > 0) toast(t('envs.deleted', { n: deleted }));
   },
   async installStack(e, stackId) {
     try { await api('POST', `/envs/${enc(e.id)}/stacks/${enc(stackId)}/install`); toast(t('tplp.installStarted')); location.hash = `#/envs/${enc(e.id)}/logs`; } catch (x) { toast(x.message, true); }
@@ -135,8 +167,10 @@ export default {
           logo(p.icon || p.provider, 24), h('span', {}, (getLang() === 'en' && p.name_en) || p.name)))));
     }
     function afterCreate(e) {
+      e = envById(e.id) || e;
       curId = e.id;
-      curTab = (hasCap(e, 'desktop.vnc') || hasCap(e, 'desktop.screen')) ? 'desktop' : 'overview';
+      const ready = e.state === 'running' && !e.busy;
+      curTab = ready && (hasCap(e, 'desktop.vnc') || hasCap(e, 'desktop.screen')) ? 'desktop' : 'overview';
       nav(); fill(); showDetail();
     }
     async function quickCreate(p) {
@@ -178,7 +212,7 @@ export default {
       if (curId && grid.primary !== curId) grid.select(curId, { silent: true });
       syncCmds();
     }
-    async function newEnv() { const e = await openEnvWizard(); if (e) { await load().catch(() => {}); afterCreate(e); } }
+    async function newEnv() { if (await openEnvWizard()) await load().catch(() => {}); }
     async function refresh() { try { await load(); toast(t('common.refreshed')); } catch (x) { toast(x.message, true); } }
     function rowMenu(ev, e, ids) {
       if (!e) return;
@@ -197,8 +231,8 @@ export default {
         hasCap(e, 'install-agentos') ? { text: t('envs.install'), icon: 'install', onClick: () => envActions.install(e) } : null,
         e.provider === 'agentos-remote' && !e.legacy ? { text: t('join.title'), icon: 'link', onClick: () => showJoinDialog(e) } : null,
         e.node_id ? { text: t('agents.new'), icon: 'bot', onClick: () => openAgentDialog({ envId: e.id }) } : null, '-',
-        { text: t('common.rename'), icon: 'edit', disabled: e.legacy, onClick: () => envActions.rename(e) },
-        { text: t('envs.editConfig'), icon: 'settings', disabled: e.legacy || isBuiltin(e), onClick: () => envActions.editConfig(e) },
+        { text: t('common.rename'), icon: 'edit', disabled: e.legacy || !!e.busy, onClick: () => envActions.rename(e) },
+        { text: t('envs.editConfig'), icon: 'settings', disabled: e.legacy || isBuiltin(e) || !!e.busy, onClick: () => envActions.editConfig(e) },
         { text: t('cmd.delete'), icon: 'trash', danger: true, key: 'Del', disabled: isBuiltin(e) || e.legacy || !!e.busy, onClick: () => envActions.remove([e]) },
       ]);
     }
@@ -209,20 +243,23 @@ export default {
       const e = envById(curId);
       if (!e) { teardown(); shown = { id: null, tab: null }; crumbs(); detail.replaceChildren(store.ready ? placeholder('envs', t('envs.none'), t('envs.noneHint')) : envDetailSkeleton()); return; }
       if (tabState(e, curTab).disabled) curTab = 'overview';
-      if (!force && shown.id === e.id && shown.tab === curTab) { refreshHead(e); return; }
+      const mode = curTab === 'desktop' ? desktopMode(e) : null;
+      if (!force && shown.id === e.id && shown.tab === curTab && shown.mode === mode) { refreshHead(e); return; }
       const sameEnv = shown.id === e.id;
-      shown = { id: e.id, tab: curTab };
+      shown = { id: e.id, tab: curTab, mode };
+      teardown();
+      const body = h('div', { class: 'tab-body' + (curTab === 'desktop' ? ' fill console-tab' : ['terminal', 'files', 'logs'].includes(curTab) ? ' fill' : '') });
       if (!sameEnv || !headEl) {
         headEl = h('div', { class: 'detail-h' });
         tabsCtl = tabs(TABS.map((id) => ({ id, text: t('tab.' + id), icon: TAB_ICON[id], ...tabState(e, id) })), curTab, (id) => { curTab = id; nav(); showDetail(); });
-        tabBody = h('div', { class: 'tab-body' });
-        detail.replaceChildren(headEl, tabsCtl.el, tabBody);
-      } else tabsCtl.set(curTab);
+        detail.replaceChildren(headEl, tabsCtl.el, body);
+      } else {
+        tabsCtl.set(curTab);
+        tabBody.replaceWith(body);
+      }
+      tabBody = body;
       refreshHead(e);
-      teardown();
-      tabBody.className = 'tab-body' + (curTab === 'desktop' ? ' fill console-tab' : ['terminal', 'files', 'logs'].includes(curTab) ? ' fill' : '');
       md.el.classList.toggle('focus', curTab === 'desktop' && localStorage.getItem('agentos.console.wide') !== '0');
-      tabBody.replaceChildren();
       renderTab(e, curTab, tabBody);
     }
     function teardown() { if (tabCleanup) { try { tabCleanup(); } catch (x) { console.warn(x); } tabCleanup = null; } }
@@ -253,10 +290,13 @@ export default {
       const heavy = ['desktop', 'terminal', 'files'].includes(tab);
       if (heavy) box.replaceChildren(h('div', { class: 'tab-connecting', 'data-connecting': tab }, h('span', { class: 'spinner' }), h('p', {}, t('envs.tabConnecting', { tab: t('tab.' + tab) }))));
       try {
-        const c = await R(box, e);
+        const mounted = R(box, e);
+        const c = mounted instanceof Promise ? await mounted : mounted;
         // Heavy tabs replace the spinner themselves when they mount; clear if they appended alongside it.
         box.querySelector('[data-connecting]')?.remove();
-        tabCleanup = typeof c === 'function' ? c : c?.destroy ? () => c.destroy() : null;
+        const cleanup = typeof c === 'function' ? c : c?.destroy ? () => c.destroy() : null;
+        if (box === tabBody && box.isConnected) tabCleanup = cleanup;
+        else cleanup?.();
       } catch (x) { console.warn(x); box.replaceChildren(h('div', { class: 'alert err' }, icon('alert'), t('common.loadFailed', { msg: x.message }))); }
     }
 
@@ -264,7 +304,7 @@ export default {
       fill(hint); if (hint !== 'metrics') drawQuick();
       const e = envById(curId);
       if (!e) { showDetail(); return; }
-      if (shown.id !== e.id) { showDetail(); return; }
+      if (shown.id !== e.id || (curTab === 'desktop' && shown.mode !== desktopMode(e))) { showDetail(); return; }
       if (hint === 'metrics') {
         // Overview gauges + agent mini stats: refresh those panes without tearing down desktop/terminal.
         if (curTab === 'overview' || curTab === 'agents') { teardown(); tabBody.replaceChildren(); renderTab(e, curTab, tabBody); }
@@ -324,13 +364,16 @@ const TAB_RENDER = {
     const hst = hostOf(e);
     const run = ags.filter((a) => a.status?.state === 'running').length, bad = ags.filter((a) => ['failed', 'backoff'].includes(a.status?.state)).length;
     const buildingDesk = e.provider === 'docker' && (e.state === 'creating' || e.busy === 'provisioning') && (e.config?.desktop === true || e.config?.desktop === 'true');
-    const hypervISO = e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true');
+    const hypervISO = needsVMISO(e) && e.busy !== 'provisioning';
     const hv = e.provider === 'hyperv' && !hypervISO;
+    const progress = hv && vmInstalling(e) ? vmProgressCard(e) : null;
     box.append(...[
-      hv && vmInstalling(e) ? vmProgressCard(e) : null,
+      progress,
       hv && (e.config?.guest_user || e.config?.vm_name) ? vmAccessCard(e) : null,
       buildingDesk ? h('div', { class: 'alert info', 'data-banner': 'desktop-build' }, h('span', { class: 'spinner sm' }), h('div', { class: 'grow' }, t('envs.buildDesktop')), h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,
-      hypervISO ? h('div', { class: 'alert warn', 'data-banner': 'hyperv-iso' }, icon('alert'), h('div', { class: 'grow' }, e.config?.notes || t('desk.hypervNeedsISO')), h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,
+      hypervISO ? h('div', { class: 'alert warn', 'data-banner': 'hyperv-iso' }, icon('alert'), h('div', { class: 'grow' }, e.config?.notes || t('desk.hypervNeedsISO')),
+        usesQEMU(e) ? h('button', { class: 'btn sm', disabled: !!e.busy, onclick: () => envActions.continueISO(e) }, t('vm.selectISO')) : null,
+        h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,
       e.state === 'error' || e.status?.message ? h('div', { class: 'alert ' + (e.state === 'error' ? 'err' : 'info') }, icon(e.state === 'error' ? 'alert' : 'info'), h('div', { class: 'grow selectable' }, e.status?.message || e.error || t('envstate.error'))) : null,
       hasCap(e, 'install-agentos') && !e.node_id && !vmInstalling(e) && e.provider !== 'hyperv' ? h('div', { class: 'alert info' }, icon('install'), h('div', { class: 'grow' }, h('b', {}, t('envs.installTitle')), h('div', { class: 'small' }, t('envs.installHint'))),
         h('button', { class: 'btn accent sm', 'data-act': 'install', onclick: () => envActions.install(e) }, t('envs.install'))) : null,
@@ -355,6 +398,7 @@ const TAB_RENDER = {
           h('div', { class: 'tile-m' }, h('div', { class: 'k' }, t('envs.agentsTotal')), h('div', { class: 'v' }, String(ags.length))),
           h('div', { class: 'tile-m' }, h('div', { class: 'k' }, h('span', { class: 'st ok' }, h('i')), t('state.running')), h('div', { class: 'v' }, String(run))),
           h('div', { class: 'tile-m' }, h('div', { class: 'k' }, h('span', { class: 'st err' }, h('i')), t('state.failed')), h('div', { class: 'v', style: bad ? 'color:var(--err)' : '' }, String(bad))))) : null].filter(Boolean));
+    return progress;
   },
   agents(box, e) {
     const ags = agentsForEnv(e);
@@ -388,15 +432,18 @@ const TAB_RENDER = {
   },
   async desktop(box, e) {
     if (MOCK) { box.replaceChildren(h('div', { class: 'console' }, h('div', { class: 'stage' }, h('div', { class: 'mockscreen' }, placeholder('desktop', t('desk.mock'), t('desk.mockHint')))))); return; }
-    if (e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true')) {
-      box.replaceChildren(placeholder('desktop', t('desk.hypervNeedsISO'), e.config?.notes || '')); return;
+    const mode = desktopMode(e);
+    if (mode === 'needs-iso') {
+      const action = usesQEMU(e) ? h('button', { class: 'btn accent', disabled: !!e.busy, onclick: () => envActions.continueISO(e) }, t('vm.selectISO')) : null;
+      box.replaceChildren(placeholder('desktop', t('desk.hypervNeedsISO'), e.config?.notes || '', action)); return;
     }
-    if (vmInstalling(e)) { // live console preview while the OS installs
+    if (mode === 'installing') {
       const pv = vmPreview(e, { width: 1280, every: 3000, cls: 'big' });
-      box.replaceChildren(h('div', { class: 'vm-desk-wait' }, h('div', { class: 'alert info' }, h('span', { class: 'spinner sm' }), h('div', { class: 'grow' }, t('vm.deskInstalling')), h('button', { class: 'btn sm', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole'))), pv));
+      const native = usesQEMU(e) ? null : h('button', { class: 'btn sm', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole'));
+      box.replaceChildren(h('div', { class: 'vm-desk-wait' }, h('div', { class: 'alert info' }, h('span', { class: 'spinner sm' }), h('div', { class: 'grow' }, t('vm.deskInstalling')), native), pv));
       return () => pv.destroy();
     }
-    if (e.state !== 'running') { box.replaceChildren(placeholder('desktop', t('desk.offline'), t('desk.offlineHint'))); return; }
+    if (mode === 'offline') { box.replaceChildren(placeholder('desktop', t('desk.offline'), t('desk.offlineHint'))); return; }
     const { mountConsole } = await import('../components/console.js');
     box.replaceChildren();
     const md = box.closest('.md');

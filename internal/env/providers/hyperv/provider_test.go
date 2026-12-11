@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -66,6 +69,9 @@ func TestCapabilitiesFor(t *testing.T) {
 }
 
 func TestDetectUnavailableOnNonWindows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("checks detection on hosts without Windows providers")
+	}
 	d := Detect(context.Background())
 	if d.Available {
 		t.Fatal("expected unavailable on this CI host")
@@ -120,6 +126,40 @@ func TestDefaultStoreRoot(t *testing.T) {
 	root := DefaultStoreRoot()
 	if root == "" {
 		t.Fatal("empty store root")
+	}
+}
+
+func TestDeleteKeepsVMUnlessPurgeRequested(t *testing.T) {
+	mr := &mockRunner{}
+	SetRunner(mr)
+	t.Cleanup(func() { SetRunner(nil) })
+	root := t.TempDir()
+	dir := vmDir(root, "test-vm")
+	disk := filepath.Join(dir, "vm.vhdx")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disk, []byte("disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := &hypervEnv{envID: "test-vm", cfg: Config{VMName: "agentos-test-vm", StoreRoot: root, VHDPath: disk}}
+	if err := e.Delete(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mr.scripts) != 1 || strings.Contains(mr.scripts[0], "Remove-VM") {
+		t.Fatalf("ordinary delete must only stop the VM: %v", mr.scripts)
+	}
+	if _, err := os.Stat(disk); err != nil {
+		t.Fatalf("retained disk: %v", err)
+	}
+	if err := e.Delete(env.WithPurge(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if len(mr.scripts) != 2 || !strings.Contains(mr.scripts[1], "Remove-VM") {
+		t.Fatalf("purge must unregister the VM: %v", mr.scripts)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("purged VM directory: %v", err)
 	}
 }
 

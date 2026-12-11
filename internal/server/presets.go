@@ -154,7 +154,12 @@ func (s *Server) presetDefs() []EnvPreset {
 			Description:   fmt.Sprintf("通过 SSH 连接本机 %s（用户 %s，私钥 %s）。", PresetSSHAddr, sshCfg["user"], orDash(sshCfg["private_key_path"])),
 			DescriptionEn: "Connect to this machine over SSH with your default key.",
 			BaseName:      "本机 SSH", Config: rawJSON(sshCfg), Tags: []string{"终端", "文件", "SFTP"},
-			Note: "SSH 需要可访问的主机：本机需运行 SSH 服务，且该私钥已加入 ~/.ssh/authorized_keys。连接其他机器请用「自定义」填写地址。"},
+			Note: "本机需运行 SSH 服务，且该私钥已加入 ~/.ssh/authorized_keys。"},
+		{ID: "ssh-remote", Provider: "ssh", Category: "ssh", Icon: "ssh",
+			Name: "远程电脑（SSH）", NameEn: "Remote computer (SSH)",
+			Description: "按地址和账户连接已有 Windows、Linux 或 Mac，使用终端、SFTP 和 SSH 隧道内的 VNC 桌面。无需在远程电脑安装 AgentOS。", DescriptionEn: "Connect an existing Windows, Linux or Mac by address and account. Use terminal, SFTP, or VNC over SSH. No AgentOS installation on the remote computer required.",
+			BaseName: "远程 SSH 电脑", Config: rawJSON(map[string]any{"host": "", "port": 22, "user": "", "host_key_policy": "tofu"}),
+			Tags: []string{"Windows", "Linux", "macOS"}},
 		// 本机虚拟机（Hyper-V）— 与 Docker「容器」清晰区分。0.1.5：全自动安装（零操作）。
 		{ID: "hyperv-ubuntu-2404", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
 			Name: "本地虚拟机 · Ubuntu 24.04 桌面", NameEn: "Local VM · Ubuntu 24.04 Desktop",
@@ -198,6 +203,10 @@ func (s *Server) presetDefs() []EnvPreset {
 			Name: "Ubuntu Server（高级 · 终端）", NameEn: "Ubuntu Server (advanced · terminal)",
 			Description: "ubuntu:24.04 无图形界面服务器容器，1 核 / 2 GB。仅适合脚本/终端；日常请优先选上方桌面预设。", DescriptionEn: "ubuntu:24.04 console-only container. Prefer desktop presets above for daily use.",
 			BaseName: "Ubuntu 服务器", Config: rawJSON(map[string]any{"image": "ubuntu:24.04", "cpus": 1, "memory_mb": 2048}), Tags: []string{"高级", "终端", "Ubuntu"}},
+		{ID: "docker-alpine", Provider: "docker", Category: "container", Icon: "docker",
+			Name: "Alpine Linux（轻量终端）", NameEn: "Alpine Linux (lightweight terminal)",
+			Description: "使用 Docker Hub 官方 Alpine 3.23 镜像，适合临时命令和文件操作。1 核 / 512 MB。", DescriptionEn: "Official Alpine 3.23 image from Docker Hub for shell and file work. 1 CPU / 512 MB.",
+			BaseName: "Alpine 容器", Config: rawJSON(map[string]any{"image": "alpine:3.23", "cpus": 1, "memory_mb": 512}), Tags: []string{"终端", "官方镜像", "Alpine"}},
 		{ID: "docker-debian", Provider: "docker", Category: "container", Icon: "docker",
 			Name: "Debian（高级 · 终端）", NameEn: "Debian (advanced · terminal)",
 			Description: "debian:bookworm-slim 轻量无桌面容器，1 核 / 1 GB。", DescriptionEn: "debian:bookworm-slim console-only lightweight container.",
@@ -231,18 +240,7 @@ func (s *Server) presetList(ctx context.Context, fresh bool) []EnvPreset {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		dockerOK, dockerWhy = presetProbes.probe("docker", fresh, func() (bool, string) {
-			p, ok := env.Get("docker")
-			if !ok {
-				return false, "未启用 Docker 支持"
-			}
-			c, cancel := context.WithTimeout(ctx, 6*time.Second)
-			defer cancel()
-			if err := p.Test(c, json.RawMessage(`{}`)); err != nil {
-				return false, "未检测到 Docker Desktop（无 \\\\.\\pipe\\docker_engine）。请安装并启动 Docker Desktop；嵌套虚拟机（如 WinBoat）内通常无法再跑 Docker。可改用「Windows 本机 Agent OS」或「本机 SSH」。详情：" + shortErr(err)
-			}
-			return true, ""
-		})
+		dockerOK, dockerWhy = probeDocker(ctx, fresh)
 	}()
 	go func() {
 		defer wg.Done()
@@ -303,7 +301,7 @@ func (s *Server) presetList(ctx context.Context, fresh bool) []EnvPreset {
 				p.AltPreset = "agentos-desktop"
 			}
 		case "ssh":
-			if p.ID == "ssh-mac" { // user supplies the Mac's address; nothing to probe
+			if p.ID == "ssh-mac" || p.ID == "ssh-remote" { // user supplies the address
 				break
 			}
 			p.Available, p.Reason = sshOK, sshWhy
@@ -419,6 +417,21 @@ func (s *Server) presetByID(id string) (EnvPreset, bool) {
 	return EnvPreset{}, false
 }
 
+func probeDocker(ctx context.Context, fresh bool) (bool, string) {
+	return presetProbes.probe("docker", fresh, func() (bool, string) {
+		p, ok := env.Get("docker")
+		if !ok {
+			return false, "未启用 Docker 支持"
+		}
+		c, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		if err := p.Test(c, json.RawMessage(`{}`)); err != nil {
+			return false, "无法连接 Docker 引擎。请确认管理端的 Docker 正在运行。详情：" + shortErr(err)
+		}
+		return true, ""
+	})
+}
+
 // applyProviderAvailability sets Available/Reason for a single preset using the probe cache.
 func (s *Server) applyProviderAvailability(ctx context.Context, pr *EnvPreset, fresh bool) {
 	if pr == nil {
@@ -431,25 +444,13 @@ func (s *Server) applyProviderAvailability(ctx context.Context, pr *EnvPreset, f
 	}
 	switch pr.Provider {
 	case "docker":
-		ok, why := presetProbes.probe("docker", fresh, func() (bool, string) {
-			p, ok := env.Get("docker")
-			if !ok {
-				return false, "未启用 Docker 支持"
-			}
-			c, cancel := context.WithTimeout(ctx, 6*time.Second)
-			defer cancel()
-			if err := p.Test(c, json.RawMessage(`{}`)); err != nil {
-				return false, "未检测到 Docker Desktop（无 \\\\.\\pipe\\docker_engine）。请安装并启动 Docker Desktop；嵌套虚拟机（如 WinBoat）内通常无法再跑 Docker。可改用「Windows 本机 Agent OS」或「本机 SSH」。详情：" + shortErr(err)
-			}
-			return true, ""
-		})
-		pr.Available, pr.Reason = ok, why
-		if !ok {
+		pr.Available, pr.Reason = probeDocker(ctx, fresh)
+		if !pr.Available {
 			pr.HelpURL = "https://docs.docker.com/desktop/setup/install/windows-install/"
 			pr.AltPreset = "agentos-desktop"
 		}
 	case "ssh":
-		if pr.ID == "ssh-mac" {
+		if pr.ID == "ssh-mac" || pr.ID == "ssh-remote" {
 			return
 		}
 		ok, why := presetProbes.probe("ssh:"+PresetSSHAddr, fresh, func() (bool, string) {
@@ -549,6 +550,10 @@ func mergeConfigOver(base, over json.RawMessage) (json.RawMessage, error) {
 }
 
 func (s *Server) routesPresets(mux *http.ServeMux, authed func(http.HandlerFunc) http.Handler) {
+	mux.Handle("GET /api/v1/settings/docker-engine", authed(func(w http.ResponseWriter, r *http.Request) {
+		ok, reason := probeDocker(r.Context(), r.URL.Query().Get("refresh") == "1")
+		writeJSON(w, 200, map[string]any{"available": ok, "reason": reason})
+	}))
 	// GET /api/v1/env-presets[?refresh=1] — machine (虚拟电脑) presets only
 	mux.Handle("GET /api/v1/env-presets", authed(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.presetList(r.Context(), r.URL.Query().Get("refresh") == "1"))

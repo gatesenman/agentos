@@ -127,8 +127,7 @@ type Config struct {
 	Backend     string `json:"backend,omitempty"`
 	SSHHostPort int    `json:"ssh_host_port,omitempty"` // QEMU user-net hostfwd localhost port (guest :22)
 	QEMUVNCPort int    `json:"qemu_vnc_port,omitempty"` // host TCP port for QEMU -vnc (5900+display)
-	WSLDistro   string `json:"wsl_distro,omitempty"`    // default AgentOS-E2E
-	QEMURuntime string `json:"qemu_runtime,omitempty"` // WSL Linux dir for AF_UNIX sockets (/var/tmp/agentos/<id>)
+	WSLDistro   string `json:"wsl_distro,omitempty"`    // saved WSL distro for QEMU lifecycle operations
 }
 
 // Backend identifiers persisted in config.backend.
@@ -140,7 +139,6 @@ const (
 func (c Config) usingQEMU() bool {
 	return c.Backend == BackendQEMUWSL
 }
-
 
 // Phases of a zero-touch install.
 const (
@@ -208,7 +206,9 @@ const schema = `{
     "notes": {"type": "string", "title": "提示", "readOnly": true},
     "backend": {"type": "string", "title": "后端", "readOnly": true, "description": "hyperv 或 qemu-wsl（经 WSL QEMU 回退）"},
     "ssh_host_port": {"type": "integer", "title": "本机 SSH 转发端口", "readOnly": true},
-    "qemu_vnc_port": {"type": "integer", "title": "QEMU VNC 端口", "readOnly": true}
+    "qemu_vnc_port": {"type": "integer", "title": "QEMU VNC 端口", "readOnly": true},
+    "wsl_distro": {"type": "string", "title": "WSL 发行版", "readOnly": true},
+    "qemu_runtime": {"type": "string", "title": "QEMU 运行目录", "readOnly": true}
   }
 }`
 

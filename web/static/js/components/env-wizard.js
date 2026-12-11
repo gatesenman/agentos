@@ -5,7 +5,7 @@
 import { h, icon, toast, dialog, copyText } from '../util.js';
 import { api } from '../api.js';
 import { t, getLang } from '../i18n.js';
-import { store, providers as loadProviders, presets as loadPresets } from '../store.js';
+import { store, subscribe, providers as loadProviders, presets as loadPresets } from '../store.js';
 import { schemaForm, placeholder } from './ui.js';
 import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill } from './env-common.js';
 import { logo, illustration } from './logos.js';
@@ -13,6 +13,7 @@ import { logo, illustration } from './logos.js';
 const CAT_ORDER = ['agentos', 'container', 'ssh', 'vm'];
 const isWin = /Win/i.test(navigator.userAgent) || navigator.platform === 'Win32';
 const presetName = (p) => (getLang() === 'en' && p.name_en) || p.name;
+const needsAddress = (p) => p?.provider === 'ssh' && p.config?.host === '';
 const presetDesc = (p) => {
   // Windows-first copy for local Agent OS presets (host screen, not Xvfb).
   if (isWin && (p.id === 'agentos-desktop' || p.id === 'agentos-windows')) return t('wiz.presetWinLocal');
@@ -120,28 +121,34 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     d.setButtons([
       { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
       { text: t('common.cancel'), id: 'cancel', disabled: busy },
-      { text: busy ? t('wiz.creating') : t('wiz.create'), accent: true, icon: busy ? null : 'plus', id: 'quick-create', disabled: !preset || busy, onClick: async () => { await quickCreate(); return false; } }]);
+      quickAction()]);
   }
   function customizePreset() {
     if (!preset) return;
     prov = provs.find((p) => p.type === preset.provider) || null;
     if (!prov) { toast(t('wiz.noProvider'), true); return; }
-    formSeed = { ...(preset.config || {}) }; form = null; name.value = ''; mode = 'custom'; step = 2; show();
+    formSeed = { ...(preset.config || {}) }; form = null; name.value = ''; step = 2; show();
   }
   let busy = false;
+  function quickAction() {
+    const configure = needsAddress(preset);
+    return { text: t(busy ? 'wiz.creating' : configure ? 'wiz.next' : 'wiz.create'), accent: true,
+      icon: busy ? null : configure ? 'right' : 'plus', id: 'quick-create', disabled: !preset || busy,
+      onClick: async () => { await quickCreate(); return false; } };
+  }
   function setCreatingUI(on) {
     busy = on;
     if (step !== 1 || mode !== 'quick') return;
     d.setButtons([
       { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
       { text: t('common.cancel'), id: 'cancel', disabled: busy },
-      { text: busy ? t('wiz.creating') : t('wiz.create'), accent: true, icon: busy ? null : 'plus', id: 'quick-create', disabled: !preset || busy, onClick: async () => { await quickCreate(); return false; } }]);
+      quickAction()]);
   }
   async function quickCreate() {
     if (busy) { toast(t('wiz.createBusy')); return; }
     if (!preset) { toast(t('wiz.selectPreset'), true); return; }
     if (!preset.available) { toast(preset.reason || t('wiz.unavailable'), true); return; }
-    if (preset.provider === 'ssh' && preset.config && preset.config.host === '') { customizePreset(); return; } // needs an address
+    if (needsAddress(preset)) { customizePreset(); return; }
     setCreatingUI(true);
     toast(t('wiz.creatingHint'));
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -149,8 +156,6 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     try {
       created = await api('POST', '/envs', { preset: preset.id }, ac ? { signal: ac.signal } : undefined);
       prov = provs.find((p) => p.type === preset.provider) || { type: preset.provider, name: presetName(preset) };
-      toast(t('wiz.created', { name: created.name }));
-      created._toasted = true;
       busy = false;
       step = 3; show();
     } catch (e) {
@@ -251,16 +256,17 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     }
   }
   async function step4() {
-    const e = store.envs.find((x) => x.id === created.id) || created;
+    const status = h('span');
     const sum = h('div', { class: 'sum' },
       h('span', {}, t('wiz.sumName')), h('b', {}, created.name),
       h('span', {}, t('wiz.sumType')), h('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, logo(prov || created, 18), (prov && prov.name) || created.provider),
-      h('span', {}, t('wiz.sumState')), h('span', {}, envStatePill(e)));
+      h('span', {}, t('wiz.sumState')), status);
     const join = h('div', { class: 'join-slot', style: 'width:100%' });
-    content.replaceChildren(h('div', { class: 'wiz-done', 'data-step': 'done' }, illustration('done'), h('h3', {}, t('wiz.doneTitle')), h('p', {}, t('wiz.doneMsg', { name: created.name })),
-      e.busy || e.state === 'creating' ? h('p', { class: 'small' }, t('wiz.doneProvisioning')) : null, sum, join));
+    const result = h('div', { 'aria-live': 'polite' });
+    content.replaceChildren(h('div', { class: 'wiz-done', 'data-step': 'done' }, result, sum, join));
     const openCreated = (e) => {
-      const desk = (e.capabilities || []).some((c) => c === 'desktop.vnc' || c === 'desktop.screen');
+      e = store.envs.find((x) => x.id === e.id) || e;
+      const desk = e.state === 'running' && !e.busy && (e.capabilities || []).some((c) => c === 'desktop.vnc' || c === 'desktop.screen');
       location.assign('#/envs/' + encodeURIComponent(e.id) + (desk ? '/desktop' : ''));
     };
     const goInstall = () => {
@@ -268,11 +274,29 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
       setTimeout(() => { location.assign('#/templates?env=' + encodeURIComponent(c.id)); });
       return false;
     };
-    d.setButtons([
-      { text: t('wiz.doneAnother'), id: 'another', onClick: () => { const c = created; d.close(c); setTimeout(() => openEnvWizard().then((x) => x && openCreated(x))); return false; } },
-      { text: t('wiz.doneInstall'), id: 'install-tools', icon: 'install', onClick: goInstall },
-      'sp',
-      { text: t('wiz.doneOpen'), accent: true, id: 'done', icon: 'right', onClick: () => { const c = created; d.close(c); setTimeout(() => openCreated(c)); return false; } }]);
+    let last;
+    const renderStatus = () => {
+      const e = store.envs.find((x) => x.id === created.id) || created;
+      if (e === last) return;
+      last = e;
+      const provisioning = e.busy === 'provisioning' || e.state === 'creating';
+      const failed = e.state === 'error';
+      const ready = !failed && !provisioning;
+      result.replaceChildren(
+        ...(ready ? [illustration('done')] : []),
+        h('h3', {}, t(failed ? 'wiz.doneFailed' : provisioning ? 'wiz.creating' : 'wiz.doneTitle')),
+        h('p', {}, failed ? (e.error || e.status?.message || t('wiz.doneFailedHint'))
+          : provisioning ? t('wiz.doneProvisioning') : t('wiz.doneMsg', { name: created.name })));
+      status.replaceChildren(envStatePill(e));
+      d.setButtons([
+        { text: t('wiz.doneAnother'), id: 'another', onClick: () => { d.close(e); setTimeout(() => openEnvWizard()); return false; } },
+        { text: t('wiz.doneInstall'), id: 'install-tools', icon: 'install', disabled: !ready, onClick: goInstall },
+        'sp',
+        { text: t(ready ? 'wiz.doneOpen' : 'wiz.doneDetails'), accent: true, id: 'done', icon: 'right', onClick: () => { d.close(e); setTimeout(() => openCreated(e)); return false; } }]);
+    };
+    renderStatus();
+    const unsubscribe = subscribe(renderStatus);
+    d.done.then(unsubscribe);
     if (prov.type !== 'agentos-remote') return;
     join.replaceChildren(h('div', { class: 'row', style: 'justify-content:center' }, h('span', { class: 'spinner sm' }), t('wiz.joinLoading')));
     try { const j = await api('POST', `/envs/${encodeURIComponent(created.id)}/join`); join.replaceChildren(h('div', { class: 'card', style: 'text-align:left;margin:8px 0 0' }, h('div', { class: 'card-h' }, h('h3', {}, icon('link'), t('join.title'))), joinPanel(j))); }
@@ -281,7 +305,6 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   if (prov) step = 2;
   show();
   await d.done;
-  if (created && !created._toasted) toast(t('wiz.created', { name: created.name }));
   return created;
 }
 

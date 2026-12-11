@@ -1,13 +1,14 @@
 // Hyper-V local VM panel (0.1.5): zero-touch install progress with a live
 // console preview, guest credentials, and native viewers (vmconnect / mstsc).
 import { h, icon, toast, copyText } from '../util.js';
-import { api } from '../api.js';
+import { api, on } from '../api.js';
 import { t } from '../i18n.js';
 
 const enc = encodeURIComponent;
 const PHASES = ['download', 'create', 'install', 'configure', 'ready'];
 
 export const isHyperV = (e) => e?.provider === 'hyperv';
+export const usesQEMU = (e) => isHyperV(e) && e.config?.backend === 'qemu-wsl';
 export const vmInstalling = (e) => isHyperV(e) && (e.busy === 'provisioning' || e.state === 'creating') && e.config?.phase !== 'ready';
 
 export async function openNative(e, kind) {
@@ -44,13 +45,29 @@ export function vmProgressCard(e) {
   const idx = Math.max(0, PHASES.indexOf(ph));
   const steps = PHASES.map((p, i) => step(t('vm.phase.' + p), i < idx || ph === 'ready' ? 'done' : i === idx ? 'on' : ''));
   const last = h('div', { class: 'small muted vm-last' });
-  api('GET', `/envs/${enc(e.id)}/logs?tail=1`).then((l) => { if (l?.[0]) last.textContent = l[0].text; }).catch(() => {});
-  return h('div', { class: 'card vm-progress', 'data-card': 'vm-progress' },
+  let active = true;
+  let hasLiveLog = false;
+  const off = on('env.log', (log) => {
+    if (log?.id !== e.id || typeof log.text !== 'string') return;
+    hasLiveLog = true;
+    last.textContent = log.text;
+  });
+  api('GET', `/envs/${enc(e.id)}/logs?tail=1`).then((l) => {
+    if (active && !hasLiveLog && l?.[0]) last.textContent = l[0].text;
+  }).catch(() => {});
+  const preview = ph === 'install' || ph === 'configure' ? vmPreview(e, { width: 800 }) : null;
+  const card = h('div', { class: 'card vm-progress', 'data-card': 'vm-progress' },
     h('div', { class: 'card-h' }, h('h3', {}, icon('install'), t('vm.installing')), h('span', { class: 'sp' }),
       h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))),
     h('div', { class: 'vm-steps' }, steps), last,
-    ph === 'install' || ph === 'configure' ? vmPreview(e, { width: 800 }) : null,
+    preview,
     h('div', { class: 'small muted', style: 'margin-top:6px' }, t('vm.installHint')));
+  card.destroy = () => {
+    active = false;
+    off();
+    preview?.destroy();
+  };
+  return card;
 }
 
 function secretField(value) {
@@ -62,6 +79,7 @@ function secretField(value) {
 
 export function vmAccessCard(e) {
   const c = e.config || {};
+  const qemu = usesQEMU(e);
   const win = c.guest_os === 'windows-11';
   const fedora = c.guest_os === 'fedora-workstation';
   const ip = e.status?.address || c.guest_address || '';
@@ -75,12 +93,13 @@ export function vmAccessCard(e) {
       c.guest_user ? kv(t('vm.user'), h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono selectable' }, c.guest_user), h('button', { type: 'button', class: 'btn xs subtle', onclick: () => copyText(c.guest_user) }, icon('copy')))) : null,
       c.guest_password ? kv(t('vm.password'), secretField(c.guest_password)) : null,
       ip ? kv('IP', h('span', { class: 'mono selectable' }, ip)) : null,
-      ip && c.guest_user ? kv('SSH', h('span', { class: 'mono selectable' }, `${c.guest_user}@${ip}`)) : null,
+      ip && c.guest_user ? kv('SSH', h('span', { class: 'mono selectable' }, `${c.guest_user}@${ip}${qemu && c.ssh_host_port ? ':' + c.ssh_host_port : ''}`)) : null,
       c.install_seconds ? kv(t('vm.installTime'), `${Math.floor(c.install_seconds / 60)} ${t('vm.min')} ${c.install_seconds % 60} ${t('vm.sec')}`) : null,
-      c.vm_name ? kv('Hyper-V', h('span', { class: 'mono selectable' }, c.vm_name)) : null),
+      c.vm_name ? kv(qemu ? 'QEMU' : 'Hyper-V', h('span', { class: 'mono selectable' }, c.vm_name)) : null,
+      c.store_root ? kv(t('vm.storage'), h('span', { class: 'mono selectable' }, c.store_root)) : null),
     h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:12px' },
       hasDesk ? h('a', { class: 'btn sm accent' + (running ? '' : ' disabled'), href: `#/envs/${enc(e.id)}/desktop`, 'data-act': 'vm-desktop' }, icon('screen'), t('vm.openDesktop')) : null,
-      win ? h('button', { type: 'button', class: 'btn sm' + (hasDesk ? '' : ' accent'), disabled: !running || !ip, 'data-act': 'vm-rdp', onclick: () => openNative(e, 'rdp') }, icon('monitor'), t('vm.openRDP')) : null,
-      h('button', { type: 'button', class: 'btn sm', 'data-act': 'vm-console', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole'))),
-    h('div', { class: 'small muted', style: 'margin-top:8px' }, win ? t('vm.hintWin') : fedora ? t('vm.hintFedora') : t('vm.hintUbuntu')));
+      win && !qemu ? h('button', { type: 'button', class: 'btn sm' + (hasDesk ? '' : ' accent'), disabled: !running || !ip, 'data-act': 'vm-rdp', onclick: () => openNative(e, 'rdp') }, icon('monitor'), t('vm.openRDP')) : null,
+      qemu ? null : h('button', { type: 'button', class: 'btn sm', 'data-act': 'vm-console', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole'))),
+    running ? h('div', { class: 'small muted', style: 'margin-top:8px' }, t(qemu ? 'vm.hintQEMU' : win ? 'vm.hintWin' : fedora ? 'vm.hintFedora' : 'vm.hintUbuntu')) : null);
 }

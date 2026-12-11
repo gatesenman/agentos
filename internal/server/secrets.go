@@ -101,6 +101,27 @@ func secretKeys(schema json.RawMessage) map[string]bool {
 	return out
 }
 
+// preserveReadOnlyConfig retains provider-owned values during replacement of
+// the editable config. Some of these values are stored in the secrets column.
+func preserveReadOnlyConfig(schema json.RawMessage, next, current map[string]json.RawMessage) {
+	var sc struct {
+		Properties map[string]struct {
+			ReadOnly bool `json:"readOnly"`
+		} `json:"properties"`
+	}
+	json.Unmarshal(schema, &sc)
+	for key, prop := range sc.Properties {
+		if !prop.ReadOnly {
+			continue
+		}
+		if prior, ok := current[key]; ok {
+			next[key] = prior
+		} else {
+			delete(next, key)
+		}
+	}
+}
+
 func configMap(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
 	if len(raw) == 0 || string(raw) == "null" {

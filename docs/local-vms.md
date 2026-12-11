@@ -4,6 +4,8 @@ AgentOS 在 **Windows 宿主**上通过 **Hyper-V**（提供方 `hyperv`）**全
 自动下载官方镜像 → 生成无人值守应答盘 → 创建 Gen2 VM → 无人值守安装 → 生成登录账户 → 内置终端 / 文件 / 桌面。
 用户只需在向导里点一次「创建」。
 
+在「设置 → 虚拟化」可为新虚拟机设定默认存储位置。填写管理端 Windows 的本地绝对路径，留空使用系统默认位置。新建向导的「高级选项」可单独指定某台虚拟机的目录。已创建的虚拟机继续使用各自保存的位置。
+
 | | Ubuntu 24.04 桌面 | Windows 11 | Fedora Workstation（高级） | macOS |
 |---|---|---|---|---|
 | 预设 | `hyperv-ubuntu-2404` | `hyperv-windows11` | `hyperv-fedora` | `hyperv-macos`（置灰）→ `ssh-mac` |
@@ -21,7 +23,7 @@ AgentOS 在 **Windows 宿主**上通过 **Hyper-V**（提供方 `hyperv`）**全
 - 应答盘：纯 Go 写出的 ISO 9660 + Joliet（无外部工具），安装完成后弹出并删除。
 - 启动顺序：硬盘 → 安装光盘 → 网络。空盘自动落到安装盘；装好后从硬盘启动；中途重启/服务重启可继续（`CreateResumer`，服务重启后自动续跑）。
 - 超时：整体 4 小时（`ProvisionTimeouter`）；客户机就绪等待 Ubuntu/Fedora 75 分钟、Windows 90 分钟。
-- 配置在每个阶段即时保存（`env.SaveConfig`），中途删除也能清理干净；**创建失败的环境删除时也会清理残留 VM 与磁盘**（0.1.5 修复）。
+- 配置在每个阶段即时保存（`env.SaveConfig`）。移除环境时，默认关机并保留虚拟机资源。勾选永久删除才会清理残留 VM 和磁盘。
 
 ## 网络不好 / 需要代理时
 
@@ -32,7 +34,7 @@ AgentOS 在 **Windows 宿主**上通过 **Hyper-V**（提供方 `hyperv`）**全
 
 | Capability | 支持 | 说明 |
 |---|---|---|
-| lifecycle | ✓ | Create / Start / Stop（先优雅关机 120 s，再强制）/ Delete（Remove-VM + 删除整个 VM 目录） |
+| lifecycle | ✓ | 创建、启动、关机、移除环境。永久删除会移除 VM 及磁盘目录。 |
 | exec / files | ✓ | 经客户机 SSH（复用 ssh 提供方） |
 | desktop.vnc | ✓ | Ubuntu / Windows：SSH 隧道到客户机 127.0.0.1:5900 |
 | screenshot | ✓ | `GET /envs/{id}/screenshot?w=` → PNG |
@@ -46,6 +48,10 @@ AgentOS 在 **Windows 宿主**上通过 **Hyper-V**（提供方 `hyperv`）**全
 2. 没有权限：卡片置灰并说明——以管理员运行 AgentOS，或加入「Hyper-V Administrators」组。**0.1.5 安装程序会自动把当前用户加入该组**（重新登录后生效，此后无需管理员运行）。
 3. **Windows 预览版过期检测（0.1.5 新增）**：读取 `Kernel-ExpirationDate`；Insider 版本过期后 Hyper-V 无法加载虚拟机固件（`Microsoft Virtual BIOS … 0x80090006 无效签名`），任何 VM 都起不来。此时卡片置灰并提示升级 Windows；`Start-VM` 的此类错误也会翻译成可操作的中文提示。
 4. PowerShell 输出强制 UTF-8，本地化错误信息不再乱码；只保留错误正文，去掉「所在位置…」噪音。
+
+Hyper-V 不可用时，AgentOS 会查找装有 `qemu-system-x86_64` 的 WSL 发行版。以 Ubuntu WSL2 为例，可在发行版中安装 `qemu-system-x86 qemu-utils ovmf swtpm`。新建虚拟机将记录所使用的发行版，供后续启动、停止和删除使用。KVM 无法初始化时，QEMU 会使用 TCG 软件模拟。
+
+QEMU 提供内嵌控制台和安装画面。CPU、内存和磁盘等选项在创建时确定。缺少安装介质时，可从同一环境填写管理端上的 ISO 路径并继续创建。Ubuntu 无人值守安装会先让安装器关机，再从虚拟磁盘启动。软件模拟下安装耗时取决于宿主性能。系统盘启动后可先使用桌面控制台，Ubuntu 联网后会由 `agentos-packages.service` 安装 OpenSSH。
 
 ## macOS
 

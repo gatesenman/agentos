@@ -269,9 +269,30 @@ func (s *Server) handleCreateEnv(w http.ResponseWriter, r *http.Request) {
 	if len(body.Config) == 0 || string(body.Config) == "null" {
 		body.Config = json.RawMessage(`{}`)
 	}
+	if body.Provider == hyperv.Type {
+		fields, err := configMap(body.Config)
+		if err != nil {
+			writeErr(w, 400, "invalid_config", err.Error())
+			return
+		}
+		preserveReadOnlyConfig(p.Info().ConfigSchema, fields, nil)
+		body.Config, _ = json.Marshal(fields)
+	}
 	if err := p.Validate(body.Config); err != nil {
 		writeErr(w, 400, "invalid_config", err.Error())
 		return
+	}
+	if body.Provider == hyperv.Type && runtime.GOOS == "windows" {
+		config, err := s.applyVMStoreRoot(r.Context(), body.Config)
+		if err != nil {
+			if errors.Is(err, errInvalidVMStorageRoot) {
+				writeErr(w, 400, "invalid_config", err.Error())
+			} else {
+				writeStoreErr(w, err)
+			}
+			return
+		}
+		body.Config = config
 	}
 	now := time.Now().UTC()
 	row := store.EnvRow{Record: env.Record{ID: uuid.NewString(), Name: body.Name, Provider: body.Provider,
@@ -317,6 +338,22 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 		writeErr(w, 400, "bad_request", "invalid JSON: "+err.Error())
 		return
 	}
+	id := row.ID
+	if prev, ok := m.trySetBusy(id, "editing"); !ok {
+		writeErr(w, http.StatusConflict, "busy", "环境正忙 / environment busy ("+prev+")")
+		return
+	}
+	locked := true
+	defer func() {
+		if locked {
+			m.setBusy(id, "")
+		}
+	}()
+	row, err := m.get(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
 	renamed := false
 	if body.Name != nil {
 		n := strings.TrimSpace(*body.Name)
@@ -349,7 +386,8 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 			writeErr(w, 500, "internal", err.Error())
 			return
 		}
-		for k := range secretKeys(p.Info().ConfigSchema) {
+		schema := p.Info().ConfigSchema
+		for k := range secretKeys(schema) {
 			v, present := newMap[k]
 			switch {
 			case !present:
@@ -358,6 +396,34 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 				}
 			case string(v) == "null":
 				delete(newMap, k)
+			}
+		}
+		prior, err := configMap(row.Config)
+		if err != nil {
+			writeErr(w, 500, "internal", err.Error())
+			return
+		}
+		for key, val := range old {
+			prior[key] = val
+		}
+		preserveReadOnlyConfig(schema, newMap, prior)
+		if row.Provider == hyperv.Type {
+			if string(prior["backend"]) == `"qemu-wsl"` {
+				// The launch script and disk have already been generated. Only
+				// update the pending install media before provisioning resumes.
+				if string(prior["needs_iso"]) == "true" {
+					for _, key := range []string{"iso_path", "iso_url"} {
+						if value, ok := newMap[key]; ok {
+							prior[key] = value
+						}
+					}
+				}
+				newMap = prior
+			} else if root, ok := prior["store_root"]; ok {
+				// StoreRoot identifies the on-disk VM; editing does not move it.
+				newMap["store_root"] = root
+			} else {
+				delete(newMap, "store_root")
 			}
 		}
 		merged, _ := json.Marshal(newMap)
@@ -385,6 +451,10 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 	}
 	if reopen || renamed {
 		m.dropHandle(row.ID)
+	}
+	m.setBusy(id, "")
+	locked = false
+	if reopen || renamed {
 		m.refresh(r.Context(), row)
 	}
 	v := m.view(r.Context(), row)
@@ -408,6 +478,12 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request, row sto
 		// row may already be gone; publish is best-effort
 		m.publish(context.Background(), row.ID, EventEnvUpdated)
 	}()
+	current, err := m.get(r.Context(), row.ID)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	row = current
 	purge := r.URL.Query().Get("purge") == "1" || r.URL.Query().Get("purge") == "true"
 	// Hyper-V Stop+Remove-VM and VHDX unlock often exceed 2 minutes.
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
@@ -416,21 +492,17 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request, row sto
 	if purge {
 		dctx = env.WithPurge(ctx)
 	}
-	if row.State != env.StateError || row.Provider == agentoslocal.Type {
-		if h, err := m.handle(ctx, row); err == nil {
-			if err := h.Delete(dctx); err != nil && !errors.Is(err, env.ErrUnsupported) {
-				m.log(row.ID, "error", "删除失败 / delete failed: "+err.Error())
-				envErr(w, err)
-				return
-			}
+	h, err := m.handle(ctx, row)
+	if err == nil {
+		err = h.Delete(dctx)
+	}
+	if err != nil && !errors.Is(err, env.ErrUnsupported) {
+		if purge || row.State != env.StateError || row.Provider == agentoslocal.Type {
+			m.log(row.ID, "error", "删除失败 / delete failed: "+err.Error())
+			envErr(w, err)
+			return
 		}
-	} else if h, err := m.handle(ctx, row); err == nil {
-		// A failed provisioning may still have left resources behind (e.g. a
-		// half-created Hyper-V VM and its disk): clean up best effort, but never
-		// block removing the broken row.
-		if err := h.Delete(dctx); err != nil && !errors.Is(err, env.ErrUnsupported) {
-			m.log(row.ID, "warn", "清理残留资源失败（已忽略）/ cleanup failed (ignored): "+err.Error())
-		}
+		m.log(row.ID, "warn", "清理残留资源失败（已保留磁盘）/ cleanup failed (resources retained): "+err.Error())
 	}
 	if m.es != nil {
 		m.es.DeleteNodeCredential(ctx, row.ID)
@@ -456,11 +528,6 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 		envErr(w, env.ErrUnsupported)
 		return
 	}
-	h, err := m.handle(r.Context(), row)
-	if err != nil {
-		envErr(w, err)
-		return
-	}
 	op := "stopping"
 	verb := "停止 / stop"
 	if start {
@@ -472,7 +539,11 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 	}
 	// Push busy to SSE clients immediately; always clear (+ republish) on the way out.
 	m.publish(r.Context(), row.ID, EventEnvUpdated)
+	resumed := false
 	defer func() {
+		if resumed {
+			return
+		}
 		m.setBusy(row.ID, "")
 		m.publish(context.Background(), row.ID, EventEnvUpdated)
 	}()
@@ -480,6 +551,44 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 	// Bound both above the slowest provider so the handler does not cancel early.
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
+	current, err := m.get(ctx, row.ID)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	row = current
+	if start && row.Provider == hyperv.Type {
+		var pending struct {
+			Backend  string `json:"backend"`
+			NeedsISO bool   `json:"needs_iso"`
+		}
+		if json.Unmarshal(row.Config, &pending) == nil && pending.Backend == hyperv.BackendQEMUWSL && pending.NeedsISO {
+			provider, _ := env.Get(row.Provider)
+			rec, err := m.full(row)
+			if err != nil {
+				envErr(w, err)
+				return
+			}
+			row.State, row.Error, row.UpdatedAt = env.StateCreating, "", time.Now().UTC()
+			if err := m.es.UpdateEnv(ctx, row); err != nil {
+				writeStoreErr(w, err)
+				return
+			}
+			m.dropHandle(row.ID)
+			m.setBusy(row.ID, "provisioning")
+			resumed = true
+			m.publish(ctx, row.ID, EventEnvUpdated)
+			view := m.view(ctx, row)
+			go m.provision(provider, row.ID, rec.Config)
+			writeJSON(w, http.StatusAccepted, view)
+			return
+		}
+	}
+	h, err := m.handle(ctx, row)
+	if err != nil {
+		envErr(w, err)
+		return
+	}
 	if start {
 		err = h.Start(ctx)
 	} else {
@@ -1106,6 +1215,11 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 		rec := row.Record
 		rec.Config = full
 		pctx := env.WithLogger(ctx, func(level, text string) { m.log(id, level, text) })
+		if rec.Provider == hyperv.Type {
+			pctx = hyperv.WithQEMUPortLookup(pctx, func(ctx context.Context) (map[int]bool, error) {
+				return m.qemuReservedPorts(ctx, id)
+			})
+		}
 		pctx = env.WithConfigSaver(pctx, func(cfg json.RawMessage) {
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer scancel()
@@ -1148,6 +1262,27 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 		m.dropHandle(id)
 		m.refreshAndPublish(id)
 	}
+}
+
+func (m *envManager) qemuReservedPorts(ctx context.Context, currentID string) (map[int]bool, error) {
+	rows, err := m.es.ListEnvs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reserved := make(map[int]bool)
+	for _, row := range rows {
+		if row.ID == currentID || row.Provider != hyperv.Type {
+			continue
+		}
+		var ports struct {
+			SSH int `json:"ssh_host_port"`
+			VNC int `json:"qemu_vnc_port"`
+		}
+		if json.Unmarshal(row.Config, &ports) == nil {
+			reserved[ports.SSH], reserved[ports.VNC] = true, true
+		}
+	}
+	return reserved, nil
 }
 
 // GET /envs/{id}/screenshot?w=1024 -> image/png (env.Screenshotter, e.g. Hyper-V console;

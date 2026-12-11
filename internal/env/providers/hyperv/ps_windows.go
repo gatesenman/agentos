@@ -27,15 +27,20 @@ func detectPlatform(ctx context.Context) DetectResult {
 	if res.NoPermission {
 		res.CanRepairGroup = true
 	}
-	if q := detectQEMUWSL(ctx); q.Available {
+	q := detectQEMUWSL(ctx)
+	if q.Available {
 		res.Available = true
 		res.Reason = ""
 		res.Backend = BackendQEMUWSL
+		res.wslDistro = q.wslDistro
 		res.FallbackNote = "经 WSL QEMU"
 		if q.Version != "" {
 			res.Version = q.Version
 		}
 		return res
+	}
+	if q.Reason != "" {
+		res.Reason += " " + q.Reason
 	}
 	return res
 }

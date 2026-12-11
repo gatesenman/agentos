@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net"
@@ -114,7 +115,7 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 		byID[p.ID] = p
 		t.Logf("preset %-16s %-15s available=%v %s", p.ID, p.Provider, p.Available, p.Reason)
 	}
-	for _, id := range []string{"agentos-desktop", "agentos-remote", "docker-desktop", "docker-debian-desktop", "docker-ubuntu-server", "docker-debian", "docker-fedora", "docker-python", "docker-node", "ssh-local", "hyperv-ubuntu-2404", "hyperv-windows11", "hyperv-macos", "hyperv-fedora", "virtualbox"} {
+	for _, id := range []string{"agentos-desktop", "agentos-remote", "docker-desktop", "docker-debian-desktop", "docker-ubuntu-server", "docker-alpine", "docker-debian", "docker-fedora", "docker-python", "docker-node", "ssh-local", "ssh-remote", "hyperv-ubuntu-2404", "hyperv-windows11", "hyperv-macos", "hyperv-fedora", "virtualbox"} {
 		if _, ok := byID[id]; !ok {
 			t.Fatalf("missing preset %s", id)
 		}
@@ -139,6 +140,18 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 
 	if !byID["ssh-local"].Available || byID["ssh-local"].Config["private_key_path"] != "~/.ssh/id_ed25519" {
 		t.Fatalf("ssh-local: %+v", byID["ssh-local"])
+	}
+	var engine struct {
+		Available bool `json:"available"`
+	}
+	if code := h.do("GET", "/settings/docker-engine", nil, &engine); code != 200 || engine.Available != byID["docker-alpine"].Available {
+		t.Fatalf("Docker engine status: %d %+v", code, engine)
+	}
+	if byID["docker-alpine"].Config["image"] != "alpine:3.23" {
+		t.Fatalf("Alpine image: %+v", byID["docker-alpine"])
+	}
+	if !byID["ssh-remote"].Available || byID["ssh-remote"].Config["host"] != "" {
+		t.Fatalf("ssh-remote: %+v", byID["ssh-remote"])
 	}
 
 	create := func(id string) envView {
@@ -192,6 +205,25 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 	// ssh-local against the in-process sshd
 	s := waitRunning(create("ssh-local"), 30*time.Second)
 	h.do("DELETE", "/envs/"+s.ID, nil, nil)
+
+	if code := h.do("POST", "/envs", map[string]any{"preset": "ssh-remote"}, nil); code != 400 {
+		t.Fatalf("remote SSH preset without an address: %d", code)
+	}
+	host, portText, err := net.SplitHostPort(server.PresetSSHAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remote envView
+	if code := h.do("POST", "/envs", map[string]any{
+		"preset": "ssh-remote",
+		"config": map[string]any{"host": host, "port": json.Number(portText), "user": "remote", "private_key_path": "~/.ssh/id_ed25519"},
+	}, &remote); code != 201 {
+		t.Fatalf("create remote SSH environment: %d", code)
+	}
+	remote = waitRunning(remote, 30*time.Second)
+	if code := h.do("DELETE", "/envs/"+remote.ID, nil, nil); code != 204 {
+		t.Fatalf("delete remote SSH environment: %d", code)
+	}
 
 	// docker presets (only when a docker daemon is available)
 	if !byID["docker-python"].Available {

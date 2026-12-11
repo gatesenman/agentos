@@ -13,7 +13,8 @@ All under /api/v1, same auth as the rest (cookie/bearer). JSON errors as in api.
   Availability is probed per provider (Docker: provider Test; 本机 SSH: TCP + key login; Hyper-V: Get-VM) and cached ~60 s; refresh=1 re-probes.
   Presets: agentos-desktop, agentos-remote, docker-desktop (Ubuntu **容器** · XFCE),
   docker-debian-desktop (Debian 13 **容器** · XFCE + Plank),
-  docker-ubuntu-server, docker-debian, docker-fedora, docker-python, docker-node, ssh-local;
+  docker-ubuntu-server, docker-alpine, docker-debian, docker-fedora, docker-python, docker-node, ssh-local,
+  ssh-remote (user-supplied address and credentials, no AgentOS installation on the target);
   **0.1.4 local VMs:** hyperv-ubuntu-2404, hyperv-windows11, hyperv-macos (always grey on Windows; alt_preset "ssh-mac"), hyperv-fedora;
   **0.1.5:** all hyperv presets are zero-touch (ISO auto-download + unattended install + generated account); new preset ssh-mac (remote Mac via SSH + Screen Sharing);
   EnvPreset may carry alt_preset (compliant alternative shown on an unavailable card).
@@ -35,8 +36,10 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
          POST /envs/{id}/stacks/{stack}/install after the env is running.
 - GET    /envs/{id}                   -> EnvView
 - PATCH  /envs/{id} {name?, labels?, config?} -> EnvView
-- DELETE /envs/{id}?purge=1           -> 204 (purge = also delete underlying container/instance data; 0.1.5: environments in state "error" are cleaned up best effort too)
+         Provider-owned config fields and the allocated VM storage root are preserved. QEMU machine settings are fixed at creation, with ISO fields editable when media is needed.
+- DELETE /envs/{id}?purge=1           -> 204 (purge = also delete underlying VM disks or container/instance data; without purge, VM and container resources stay on disk)
 - POST   /envs/{id}/start | /stop | /test       -> EnvView
+         Starting a WSL/QEMU VM waiting for an ISO returns 202 and resumes provisioning.
 - POST   /envs/{id}/install-agentos  -> EnvView (bootstraps agentos node inside; sets node_id when it connects)
 - POST   /envs/{id}/join              -> {token, server_url, commands:{windows, linux, macos}}  (agentos-remote only; one-time join token)
 - GET    /envs/{id}/metrics?since=RFC3339 -> {latest: Metrics, samples:[{t, ...Metrics}]}
@@ -51,6 +54,11 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
 - WS     /envs/{id}/desktop?kind=vnc|screen   -> raw relay, same framing as /nodes/{id}/desktop
 - GET    /envs/{id}/screenshot?w=800  -> image/png (0.1.5; providers implementing env.Screenshotter, e.g. hyperv — works while provisioning)
 - POST   /envs/{id}/open {"kind":"console"|"rdp"} -> 204 (0.1.5; opens a native viewer on the server host: vmconnect / mstsc)
+
+## Virtualization settings
+- GET /settings/docker-engine[?refresh=1] -> {available, reason}. Checks the configured Docker engine with the same probe as container presets.
+- GET /settings/vm-storage -> {store_root, system_root} (Windows server). An empty store_root means use the system default.
+- PUT /settings/vm-storage {store_root} -> {store_root, system_root} (Windows server). Sets the default path for future local VMs. A create request with an explicit nonempty store_root overrides it.
 
 ## Agents
 Agents keep using /agents with node_id. For an env with node_id, the UI creates agents with node_id = env.node_id.

@@ -160,7 +160,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
     const other = kinds.find(([k]) => k !== kind);
     ov.replaceChildren(h('div', { class: 'box' }, L, h('h3', {}, t(err ? 'con.failed' : 'con.ended')), h('p', {}, msg || (err ? failHint() : t('con.endedHint'))),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn accent', 'data-act': 'reconnect', onclick: () => connect() }, icon('refresh'), t('con.reconnect')),
-        other ? h('button', { type: 'button', class: 'btn', 'data-act': 'use-other', onclick: () => switchKind(other[0]) }, icon('screen'), t('con.useOther', { k: other[2] })) : null));
+        other ? h('button', { type: 'button', class: 'btn', 'data-act': 'use-other', onclick: () => switchKind(other[0]) }, icon('screen'), t('con.useOther', { k: other[2] })) : null)));
   }
   let vncFails = 0;
   function onState(s, m) {
@@ -221,5 +221,3 @@ export async function mountConsole(container, env, { popout = false, wide = null
     destroy() { destroyed = true; clearTimeout(idleT); document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('visibilitychange', onVis); try { client?.disconnect(); } catch {} client = null; if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {}); },
   };
 }
-
-/

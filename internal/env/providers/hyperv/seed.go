@@ -37,6 +37,7 @@ type SeedParams struct {
 	VNCPort       int
 	FedoraRel     int
 	Proxy         string // optional http proxy for package downloads during install
+	QEMUInstall   bool   // Ubuntu direct kernel: power off before booting the installed disk
 }
 
 // newSSHKeyPair returns an OpenSSH PEM private key and authorized_keys line.
@@ -207,7 +208,9 @@ StandardError=append:/var/log/agentos-packages.log
 WantedBy=multi-user.target
 EOC
 systemctl enable agentos-packages.service || ln -sf /etc/systemd/system/agentos-packages.service /etc/systemd/system/multi-user.target.wants/agentos-packages.service
+{{- if not .QEMUInstall}}
 timeout 1200 /usr/local/sbin/agentos-packages >> /var/log/agentos-packages.log 2>&1 || true
+{{- end}}
 # cloud-init must not re-run against the seed disk on first boot
 mkdir -p /etc/cloud; touch /etc/cloud/cloud-init.disabled
 mkdir -p /var/lib/agentos; date -Is > /var/lib/agentos/installed
@@ -252,7 +255,12 @@ autoinstall:
   late-commands:
     - echo '{{.SetupB64}}' | base64 -d > /target/root/agentos-setup.sh
     - curtin in-target --target=/target -- bash /root/agentos-setup.sh || chroot /target bash /root/agentos-setup.sh || true
+{{- if .QEMUInstall}}
+    - test -f /target/var/lib/agentos/installed && printf '\nAgentOS-QEMU-Install-Finished\n' > /dev/ttyS0
+  shutdown: poweroff
+{{- else}}
   shutdown: reboot
+{{- end}}
 `
 
 // UbuntuSeed returns the CIDATA files.
