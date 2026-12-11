@@ -461,7 +461,7 @@ func buildCreateScript(c Config, isoPath, seedPath string) string {
 		sbTemplate = "MicrosoftUEFICertificateAuthority"
 	}
 	tpm := "$false"
-	if c.isWindows() {
+	if c.GuestOS == GuestWindows11 {
 		tpm = "$true"
 	}
 	return fmt.Sprintf(`

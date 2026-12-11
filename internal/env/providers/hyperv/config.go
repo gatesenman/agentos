@@ -19,6 +19,7 @@ const Type = "hyperv"
 // Guest OS identifiers persisted in config.guest_os.
 const (
 	GuestUbuntu2404 = "ubuntu-24.04"
+	GuestWindows10  = "windows-10"
 	GuestWindows11  = "windows-11"
 	GuestFedora     = "fedora-workstation"
 	GuestMacOS      = "macos" // never creatable on Windows (CapMacGuest=false)
@@ -170,14 +171,14 @@ func (c Config) hasGuestAccess() bool {
 	return c.unattended() && c.SSHPrivateKey != "" && c.GuestUser != ""
 }
 
-func (c Config) isWindows() bool { return c.GuestOS == GuestWindows11 }
+func (c Config) isWindows() bool { return c.GuestOS == GuestWindows10 || c.GuestOS == GuestWindows11 }
 
 func (c Config) zh() bool { return !strings.HasPrefix(strings.ToLower(c.Language), "en") }
 
 const schema = `{
   "type": "object",
   "properties": {
-    "guest_os": {"type": "string", "title": "客户机系统", "enum": ["ubuntu-24.04", "windows-11", "fedora-workstation", "custom"], "default": "ubuntu-24.04",
+    "guest_os": {"type": "string", "title": "客户机系统", "enum": ["ubuntu-24.04", "windows-11", "windows-10", "fedora-workstation", "custom"], "default": "ubuntu-24.04",
       "description": "预设客户机类型。macOS 不可在 Windows 宿主上正版运行。"},
     "cpus": {"type": "integer", "title": "vCPU", "minimum": 1, "maximum": 32, "default": 8, "description": "推荐 8（本机 i9 级）"},
     "memory_mb": {"type": "integer", "title": "内存 (MB)", "minimum": 2048, "maximum": 65536, "default": 16384, "description": "推荐 16384"},
@@ -189,7 +190,7 @@ const schema = `{
     "store_root": {"x-advanced": true, "type": "string", "title": "虚拟机存储根目录", "default": "", "description": "默认优先 D:\\AgentOS-VMs，否则 %LOCALAPPDATA%\\AgentOS\\vms"},
     "switch_name": {"x-advanced": true, "type": "string", "title": "虚拟交换机", "default": "", "description": "留空自动选用 Default Switch / 第一个外部交换机"},
     "generation": {"x-advanced": true, "type": "integer", "title": "代数", "enum": [1, 2], "default": 2},
-    "secure_boot": {"x-advanced": true, "type": "string", "title": "安全启动", "enum": ["auto", "on", "off"], "default": "auto", "description": "Linux 预设默认关闭；Windows 默认开启（并启用虚拟 TPM）"},
+    "secure_boot": {"x-advanced": true, "type": "string", "title": "安全启动", "enum": ["auto", "on", "off"], "default": "auto", "description": "Linux 预设默认关闭；Windows 默认开启，Windows 11 同时启用虚拟 TPM"},
     "enable_vnc": {"x-advanced": true, "type": "boolean", "title": "期望客户机 VNC", "default": true, "description": "Ubuntu / Fedora / Windows 自动安装 VNC（仅客户机本地监听，经 SSH 隧道接入桌面页签；Fedora 强制 GNOME on Xorg）"},
     "vnc_port": {"x-advanced": true, "type": "integer", "title": "客户机 VNC 端口", "default": 5900},
     "rdp_port": {"x-advanced": true, "type": "integer", "title": "客户机 RDP 端口", "default": 3389},
@@ -242,7 +243,7 @@ func (c *Config) applyDefaults() {
 	}
 	if c.DiskGB <= 0 {
 		switch c.GuestOS {
-		case GuestWindows11:
+		case GuestWindows10, GuestWindows11:
 			c.DiskGB = DefaultDiskGBWindows
 		default:
 			c.DiskGB = DefaultDiskGBUbuntu
@@ -296,6 +297,9 @@ func (c Config) validate() error {
 	if err := c.validateDiskImage(); err != nil {
 		return err
 	}
+	if c.GuestOS == GuestWindows10 && c.DiskImagePath == "" {
+		return errors.New("Windows 10 需要已有系统盘 / Windows 10 requires an existing system disk")
+	}
 	if c.GuestOS == GuestMacOS {
 		return errors.New("hyperv: macOS 虚拟机需 Apple 主机（Apple Silicon / macOS 宿主）；当前 Windows 主机无法正版运行")
 	}
@@ -315,7 +319,7 @@ func (c Config) validate() error {
 		return errors.New("hyperv: generation 只能是 1 或 2")
 	}
 	switch c.GuestOS {
-	case GuestUbuntu2404, GuestWindows11, GuestFedora, GuestCustom, "":
+	case GuestUbuntu2404, GuestWindows10, GuestWindows11, GuestFedora, GuestCustom, "":
 	default:
 		return fmt.Errorf("hyperv: 未知 guest_os %q", c.GuestOS)
 	}

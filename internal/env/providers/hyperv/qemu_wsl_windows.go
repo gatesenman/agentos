@@ -313,7 +313,7 @@ func createQEMUFromDisk(ctx context.Context, id, dir string, c *Config, save fun
 	}
 	save(map[string]any{"phase": PhaseCreate, "qemu_runtime": runtimeDir})
 	if err := writeQEMURunScript(filepath.Join(dir, "run.sh"), wslDir, runtimeDir, "", "", *c,
-		c.SSHHostPort, c.QEMUVNCPort-5900, c.isWindows(), nil); err != nil {
+		c.SSHHostPort, c.QEMUVNCPort-5900, c.GuestOS == GuestWindows11, nil); err != nil {
 		return err
 	}
 	if err := qemuLaunch(ctx, distro, wslDir, runtimeDir); err != nil {
@@ -394,7 +394,7 @@ func waitForQEMUGuest(ctx context.Context, c Config, id string, save func(map[st
 	directInstall := c.GuestOS == GuestUbuntu2404
 	var configureStarted time.Time
 	writeDiskBoot := func() error {
-		return writeQEMURunScript(runSh, winToWSL(dir), runtimeDir, "", "", c, sshPort, vncPort-5900, c.isWindows(), nil)
+		return writeQEMURunScript(runSh, winToWSL(dir), runtimeDir, "", "", c, sshPort, vncPort-5900, c.GuestOS == GuestWindows11, nil)
 	}
 	startDisk := func() error {
 		if err := writeDiskBoot(); err != nil {

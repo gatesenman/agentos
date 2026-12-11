@@ -19,6 +19,8 @@ import (
 	"github.com/agentos/agentos/internal/env/providers/android"
 	dockerprov "github.com/agentos/agentos/internal/env/providers/docker"
 	"github.com/agentos/agentos/internal/env/providers/hyperv"
+	"github.com/agentos/agentos/internal/env/providers/iossim"
+	"github.com/agentos/agentos/internal/env/providers/macosvm"
 	sshprov "github.com/agentos/agentos/internal/env/providers/ssh"
 	"github.com/agentos/agentos/internal/stacks"
 )
@@ -156,6 +158,18 @@ func (s *Server) presetDefs() []EnvPreset {
 			DescriptionEn: "Open the interactive screen of an authorized Android phone, tablet, or running emulator.",
 			BaseName:      "Android", Config: rawJSON(map[string]any{"serial": ""}), Tags: []string{"Android", "ADB"},
 			HelpURL: "https://developer.android.com/tools/adb"},
+		{ID: "iossim-iphone", Provider: iossim.Type, Category: "mobile", Icon: "desktop",
+			Name: "iPhone 模拟器（iOS）", NameEn: "iPhone Simulator (iOS)",
+			Description:   "自动匹配并启动本机 Xcode 中的 iPhone 图形模拟器，支持内嵌屏幕流、点击/滑动、主屏幕按键与剪贴板输入。",
+			DescriptionEn: "Select and boot a local Xcode iPhone Simulator with embedded screen streaming, touch gestures, Home/Lock keys, and text input.",
+			BaseName:      "iPhone 模拟器", Config: rawJSON(map[string]any{"device_family": "iphone", "auto_boot": true}),
+			Tags: []string{"iOS", "iPhone", "Xcode"}, HelpURL: "https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices"},
+		{ID: "iossim-ipad", Provider: iossim.Type, Category: "mobile", Icon: "desktop",
+			Name: "iPad 模拟器（iPadOS）", NameEn: "iPad Simulator (iPadOS)",
+			Description:   "自动匹配并启动本机 Xcode 中的 iPad 图形模拟器，在桌面页查看和操作大屏 iPadOS 界面。",
+			DescriptionEn: "Select and boot a local Xcode iPad Simulator with embedded screen streaming and touch/keyboard input.",
+			BaseName:      "iPad 模拟器", Config: rawJSON(map[string]any{"device_family": "ipad", "auto_boot": true}),
+			Tags: []string{"iPadOS", "iPad", "Xcode"}, HelpURL: "https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices"},
 		{ID: "docker-python", Provider: "docker", Category: "container", Icon: "python",
 			Name: "Python 3.12 沙箱镜像", NameEn: "Python 3.12 sandbox image",
 			Description: "python:3.12-slim 隔离容器（镜像自带 Python，不另装 AI 工具）。", DescriptionEn: "Isolated python:3.12-slim container (image has Python; no extra tool install).",
@@ -196,6 +210,13 @@ func (s *Server) presetDefs() []EnvPreset {
 			BaseName:      "Windows 11 预装桌面", Config: rawJSON(map[string]any{
 				"guest_os": "windows-11", "disk_image_path": "", "cpus": 4, "memory_mb": 8192, "generation": 2,
 			}), Tags: []string{"Windows", "VHDX", "QCOW2"}},
+		{ID: "hyperv-windows10-import-disk", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+			Name: "Windows 10 桌面 · 导入系统盘", NameEn: "Windows 10 Desktop · Import disk",
+			Description:   "从已有 Windows 10 桌面系统盘启动。使用与源盘相同的固件类型，可导入 UEFI 或传统 BIOS 系统盘。",
+			DescriptionEn: "Boot an existing Windows 10 desktop disk. Match the firmware to the source disk: UEFI or legacy BIOS.",
+			BaseName:      "Windows 10 预装桌面", Config: rawJSON(map[string]any{
+				"guest_os": hyperv.GuestWindows10, "disk_image_path": "", "cpus": 4, "memory_mb": 4096, "generation": 2,
+			}), Tags: []string{"Windows", "VHDX", "QCOW2"}},
 		{ID: "hyperv-ubuntu-2404", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
 			Name: "本地虚拟机 · Ubuntu 24.04 桌面", NameEn: "Local VM · Ubuntu 24.04 Desktop",
 			Description: "全自动安装（零操作）：应用内在线下载 Ubuntu 24.04.5 LTS 桌面官方镜像，无人值守安装中文 GNOME 桌面并自动登录；内嵌桌面（VNC）、终端、文件开箱即用。8 vCPU / 16 GB / 80 GB。", DescriptionEn: "Zero-touch in-app download of Ubuntu 24.04 Desktop, unattended Chinese GNOME, embedded VNC desktop + terminal/files. 8 vCPU / 16 GB / 80 GB.",
@@ -213,6 +234,22 @@ func (s *Server) presetDefs() []EnvPreset {
 				"generation": 2, "secure_boot": "on", "enable_vnc": true, "language": "zh-CN",
 			}), Tags: []string{"桌面", "全自动安装", "在线下载", "Windows"},
 			Note: "首次约下载 6.9 GB 评估版镜像（微软官方 CDN，应用内断点续传，缓存后复用），安装约 15–30 分钟，无需跳转评估中心。评估版 90 天到期后需重建；高级选项可填本机已有 iso_path。"},
+		{ID: "macos-vm-template", Provider: macosvm.Type, Category: "desktop", Icon: "desktop",
+			Name: "macOS 桌面 · 本地模板克隆", NameEn: "macOS Desktop · Local template clone",
+			Description:   "在 Apple Silicon Mac 上通过 Virtualization.framework（Tart）秒级克隆本机已用 Apple 官方 IPSW 初始化的 macOS 桌面模板，保留原模板。4 vCPU / 8 GB。",
+			DescriptionEn: "APFS copy-on-write clone of a local Apple-IPSW macOS desktop template via Virtualization.framework (Tart) on Apple Silicon. Keeps the template intact. 4 vCPU / 8 GB.",
+			BaseName:      "macOS 桌面", Config: rawJSON(map[string]any{
+				"template": "", "cpus": 4, "memory_mb": 8192, "display": "1440x900", "headless_vnc": true,
+			}), Tags: []string{"macOS", "桌面", "Apple Silicon"}, AltPreset: "ssh-mac",
+			Note: "需物理 Apple Silicon Mac（不支持无嵌套虚拟化的虚拟机宿主）及 Tart；仅克隆本机由 Apple 官方 IPSW 创建的模板，不使用第三方预打包磁盘。"},
+		{ID: "macos-vm-ipsw", Provider: macosvm.Type, Category: "vm", Icon: "desktop",
+			Name: "本地虚拟机 · macOS（Apple 官方 IPSW）", NameEn: "Local VM · macOS (Official Apple IPSW)",
+			Description:   "在 Apple Silicon Mac 上通过 Virtualization.framework 直接从 Apple 官方恢复 IPSW 创建全新 macOS 桌面虚拟机（4 vCPU / 8 GB / 60 GB）。",
+			DescriptionEn: "Create a fresh macOS desktop VM directly from Apple's official recovery IPSW via Virtualization.framework on Apple Silicon (4 vCPU / 8 GB / 60 GB).",
+			BaseName:      "macOS 本地虚拟机", Config: rawJSON(map[string]any{
+				"ipsw_path": "latest", "cpus": 4, "memory_mb": 8192, "disk_gb": 60, "display": "1440x900", "headless_vnc": true,
+			}), Tags: []string{"macOS", "桌面", "Apple 官方 IPSW"}, AltPreset: "ssh-mac",
+			Note: "首次创建会从 Apple 官方下载对应版本的恢复 IPSW（约 13–17 GB）；完成一次后建议将其保留为本地模板，日常用「macOS 桌面 · 本地模板克隆」秒级克隆。"},
 		{ID: "hyperv-macos", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
 			Name: "本地虚拟机 · macOS（不可用）", NameEn: "Local VM · macOS (unavailable)",
 			Description: "Apple 许可只允许在 Apple 硬件上运行 macOS 虚拟机，Windows 电脑无法合规创建。可改用「远程 Mac（SSH + 屏幕共享）」接入你自己的 Mac。", DescriptionEn: "Apple's license only allows macOS VMs on Apple hardware. Connect your own Mac instead (SSH + Screen Sharing).",
@@ -405,6 +442,8 @@ func (s *Server) presetList(ctx context.Context, fresh bool) []EnvPreset {
 			p.Available, p.Reason = android.Available()
 		case android.AVDType:
 			p.Available, p.Reason = avdOK, avdWhy
+		case iossim.Type, macosvm.Type:
+			s.applyProviderAvailability(ctx, p, false)
 		case "docker":
 			p.Available, p.Reason = dockerOK, dockerWhy
 			if !dockerOK {
@@ -420,7 +459,8 @@ func (s *Server) presetList(ctx context.Context, fresh bool) []EnvPreset {
 			if p.ID == "hyperv-macos" {
 				p.Available = false
 				if hyperv.CapMacGuestHost() {
-					p.Reason = "当前构建尚未接入 macOS 宿主虚拟化（计划 UTM / Virtualization.framework）；见 docs/local-vms.md"
+					p.Reason = "在 Apple Silicon Mac 上请使用「macOS 桌面 · 本地模板克隆」或「本地虚拟机 · macOS（Apple 官方 IPSW）」。"
+					p.AltPreset = "macos-vm-template"
 				} else {
 					p.Reason = "Apple 许可仅允许在 Apple 硬件上运行 macOS 虚拟机，Windows 主机无法合规创建。推荐改用「远程 Mac（SSH + 屏幕共享）」。"
 				}
@@ -562,6 +602,11 @@ func (s *Server) applyProviderAvailability(ctx context.Context, pr *EnvPreset, f
 		pr.Available, pr.Reason = android.Available()
 	case android.AVDType:
 		pr.Available, pr.Reason = probeAndroidAVD(ctx, fresh)
+	case iossim.Type:
+		pr.Available, pr.Reason = presetProbes.probe(iossim.Type, fresh, iossim.Available)
+	case macosvm.Type:
+		pr.Available, pr.Reason = presetProbes.probe(macosvm.Type, fresh, macosvm.Available)
+		pr.HelpURL = "https://tart.run/"
 	case "docker":
 		pr.Available, pr.Reason = probeDocker(ctx, fresh)
 		if !pr.Available {
@@ -599,7 +644,7 @@ func (s *Server) applyProviderAvailability(ctx context.Context, pr *EnvPreset, f
 		if pr.ID == "hyperv-macos" {
 			pr.Available = false
 			if hyperv.CapMacGuestHost() {
-				pr.Reason = "当前构建尚未接入 macOS 宿主虚拟化（计划 UTM / Virtualization.framework）；见 docs/local-vms.md"
+				pr.Reason = "在 Apple Silicon Mac 上可使用本地 macOS 模板或 Apple 官方 IPSW 预设。"
 			} else {
 				pr.Reason = "Apple 许可仅允许在 Apple 硬件上运行 macOS 虚拟机，Windows 主机无法合规创建。推荐改用「远程 Mac（SSH + 屏幕共享）」。"
 			}

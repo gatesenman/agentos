@@ -78,8 +78,11 @@ export const envActions = {
     const p = provs.find((x) => x.type === e.provider);
     let schema = p?.config_schema || {};
     const fixedApp = e.provider === 'docker' && e.config?.container_id && (e.config?.native_command || e.config?.service_port);
-    if (usesQEMU(e) || fixedApp || e.provider === 'android-avd') {
+    if (usesQEMU(e) || fixedApp || e.provider === 'android-avd' || e.provider === 'macosvm') {
       const editable = needsVMISO(e) ? new Set(['iso_path', 'iso_url']) : new Set();
+      if (e.provider === 'macosvm') {
+        for (const key of ['headless_vnc', 'ssh_user', 'ssh_password', 'ssh_private_key_path']) editable.add(key);
+      }
       const properties = Object.fromEntries(Object.entries(schema.properties || {}).map(([key, prop]) =>
         [key, editable.has(key) ? prop : { ...prop, readOnly: true }]));
       schema = { ...schema, properties };

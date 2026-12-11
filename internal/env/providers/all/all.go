@@ -10,5 +10,7 @@ import (
 	_ "github.com/agentos/agentos/internal/env/providers/android"
 	_ "github.com/agentos/agentos/internal/env/providers/docker"
 	_ "github.com/agentos/agentos/internal/env/providers/hyperv"
+	_ "github.com/agentos/agentos/internal/env/providers/iossim"
+	_ "github.com/agentos/agentos/internal/env/providers/macosvm"
 	_ "github.com/agentos/agentos/internal/env/providers/ssh"
 )

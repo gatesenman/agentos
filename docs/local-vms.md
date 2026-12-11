@@ -71,7 +71,10 @@ QEMU 提供内嵌控制台和安装画面。CPU、内存和磁盘等选项在创
 
 ## macOS
 
-Apple 软件许可只允许在 Apple 硬件上虚拟化 macOS，因此 Windows 上的 macOS 卡片始终置灰，并提供合规替代：**「远程 Mac（SSH + 屏幕共享）」**（预设 `ssh-mac`，在 Mac 上开启「远程登录」和「屏幕共享」后填写地址即可，桌面走 VNC 5900）。不提供、不链接任何 macOS 镜像或黑苹果方案。
+Apple 软件许可只允许在 Apple 硬件上虚拟化 macOS：
+
+- **Windows / Linux / Intel Mac / 无嵌套虚拟化的虚拟化 macOS 宿主**：本地 macOS 虚拟机卡片自动置灰并说明原因，提供合规替代 **「远程 Mac（SSH + 屏幕共享）」**（预设 `ssh-mac`，在 Mac 上开启「远程登录」和「屏幕共享」后填写地址即可，桌面走 VNC 5900）。
+- **物理 Apple Silicon Mac（`kern.hv_support=1` + Tart）**：通过提供方 `macosvm` 支持「macOS 桌面 · 本地模板克隆」（`macos-vm-template`，APFS 写时复制克隆本地模板）与「本地虚拟机 · macOS（Apple 官方 IPSW）」（`macos-vm-ipsw`，调用 Apple 官方 `VZMacOSRestoreImage`）。严格拒绝任何第三方远程/OCI 预打包 macOS 磁盘，不内置个人凭据。
 
 ## 配置字段（摘录）
 

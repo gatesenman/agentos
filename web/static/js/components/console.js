@@ -8,6 +8,7 @@ import { h, icon, toast } from '../util.js';
 import { t } from '../i18n.js';
 import { hasCap } from '../store.js';
 import { logo } from './logos.js';
+import { api } from '../api.js';
 
 const enc = encodeURIComponent;
 const QUAL = { high: { vnc: 'high', screen: 85 }, mid: { vnc: 'mid', screen: 60 }, low: { vnc: 'low', screen: 35 } };
@@ -19,10 +20,16 @@ const KEYS = [
 export async function mountConsole(container, env, { popout = false, wide = null, onWide = null } = {}) {
   const mod = await import('../pages/desktop.js');
   const android = env.provider === 'android' || env.provider === 'android-avd';
+  const iossim = env.provider === 'iossim';
+  const mobile = android || iossim;
   const keys = android ? [
     ['android-back', t('con.androidBack'), ['Escape']],
     ['android-home', t('con.androidHome'), ['Home']],
     ['android-recent', t('con.androidRecent'), ['F2']],
+  ] : iossim ? [
+    ['ios-home', t('con.iosHome'), ['Home']],
+    ['ios-lock', t('con.iosLock'), ['F2']],
+    ['ios-shake', t('con.iosShake'), ['F3']],
   ] : KEYS;
   const kinds = [['vnc', 'desktop.vnc', 'VNC'], ['screen', 'desktop.screen', t('desk.screen')]].filter(([, c]) => hasCap(env, c));
   const pref = JSON.parse(localStorage.getItem('agentos.console') || '{}');
@@ -37,7 +44,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
   let client = null, state = 'idle', msg = '', info = {}, destroyed = false, everConnected = false;
   // Safer screen-stream defaults: full-res @ 8fps JPEG + WebView2 OOM'd nested QEMU (~4 GiB).
   const screenStreamOpts = () => {
-    const o = { toolbar: false, overlay: false, fit: scale === 'fit', viewOnly, quality: QUAL[quality].screen, autoReconnect: false, gestures: android };
+    const o = { toolbar: false, overlay: false, fit: scale === 'fit', viewOnly, quality: QUAL[quality].screen, autoReconnect: false, gestures: mobile };
     if (lowMem()) { o.fps = 4; o.scale = 0.5; o.quality = Math.min(o.quality, 40); }
     else { o.fps = 6; o.scale = 0.75; }
     return o;
@@ -67,10 +74,14 @@ export async function mountConsole(container, env, { popout = false, wide = null
   }, { 'data-act': 'pin', class: pinState ? 'on' : '' });
   const bWide = onWide ? tb(wide?.() ? 'fullexit' : 'fit', t('con.wide'), () => { const v = !wide?.(); onWide(v); bWide.classList.toggle('on', v); bWide.replaceChildren(icon(v ? 'left' : 'right')); }, { 'data-act': 'wide' }) : null;
   const bPop = popout ? null : tb('popout', t('con.popout'), () => openPopout(env), { 'data-act': 'popout' });
+  const bSimulator = iossim ? tb('desktop', t('con.openSimulator'), async () => {
+    try { await api('POST', `/envs/${enc(env.id)}/open`, { kind: 'console' }); }
+    catch (err) { toast(err.message, true); }
+  }, { 'data-act': 'open-simulator' }) : null;
   const bConn = tb('power', t('con.disconnect'), () => (live() ? disconnect() : connect()), { 'data-act': 'connect' });
   const bar = h('div', { class: 'ctb', role: 'toolbar', 'aria-label': t('tab.desktop') }, cst,
     kinds.length > 1 ? [h('span', { class: 'sep' }), seg] : null, h('span', { class: 'sep' }),
-    bFit, bReal, qSel, h('span', { class: 'sep' }), android ? null : bCad, bKeys, bClip, bView, h('span', { class: 'sep' }), bPin, bWide, bFull, bPop, bConn);
+    bFit, bReal, qSel, h('span', { class: 'sep' }), mobile ? null : bCad, bKeys, bClip, bView, h('span', { class: 'sep' }), bPin, bWide, bFull, bPop, bSimulator, bConn);
   const clipTa = h('textarea', { class: 'mono', placeholder: t('con.clipPh') });
   const clipFly = h('div', { class: 'cfly', hidden: true, 'data-fly': 'clipboard' }, h('h4', {}, t('con.clipboard')), h('p', {}, t('con.clipHint')), clipTa,
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn sm accent', onclick: () => sendClip() }, icon('send'), t('con.clipSend')),
@@ -203,6 +214,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
     const path = `${base}?kind=${kind}`;
     if (kind === 'vnc') {
       client = new spec.Client(host, path, { bare: true, onState: (s, m) => onState(s, m), onInfo: (x) => { Object.assign(info, x); syncBar(); }, onClipboard: (txt) => { clipTa.value = txt; } });
+      if (env.provider === 'macosvm') client.opts.getVNCCredentials = () => api('GET', `${base}/credentials`);
       client.setScale(scale); client.setQuality(QUAL[quality].vnc); client.setViewOnly(viewOnly);
     } else {
       client = new spec.Client(host, path, screenStreamOpts());

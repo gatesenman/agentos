@@ -17,9 +17,11 @@ All under /api/v1, same auth as the rest (cookie/bearer). JSON errors as in api.
   ssh-remote (user-supplied address and credentials, no AgentOS installation on the target);
   **0.1.4 local VMs:** hyperv-ubuntu-2404, hyperv-windows11, hyperv-macos (always grey on Windows; alt_preset "ssh-mac"), hyperv-fedora;
   **0.1.5:** Hyper-V ISO presets support unattended installation; ssh-mac connects via SSH and Screen Sharing.
-  hyperv-ubuntu-preinstalled boots a verified Ubuntu desktop VHDX from Canonical. hyperv-import-disk and hyperv-windows11-import-disk copy and boot an existing standalone VHDX (or QCOW2 on WSL/QEMU).
+  hyperv-ubuntu-preinstalled boots a verified Ubuntu desktop VHDX from Canonical. hyperv-import-disk, hyperv-windows10-import-disk and hyperv-windows11-import-disk copy and boot an existing standalone VHDX (or QCOW2 on WSL/QEMU).
   android-adb attaches an authorized phone, tablet or running Android Emulator. Supply `config.serial` from `adb devices`. Its availability check looks for ADB on the server host.
   android-avd-34, android-avd-35 and android-avd-36 download an official Google APIs image and start a managed Android Emulator. The `android-avd` provider requires an installed, licensed Android SDK and hardware virtualization on the server. It supports start, stop, screen and screenshot. Deleting with `purge=1` also removes that environment's AVD data.
+  iossim-iphone and iossim-ipad use existing Xcode simulators on the macOS server host. The provider supports lifecycle, screenshots and the framed desktop protocol.
+  macos-vm-template and macos-vm-ipsw use Tart on Apple Silicon with Virtualization.framework available, offering local template cloning or installation from an Apple recovery image.
   EnvPreset may carry alt_preset (compliant alternative shown on an unavailable card).
   virtualbox still greyed (provider not shipped). See docs/local-vms.md.
   (Removed in 0.1.3: agentos-claude, docker-claude, docker-browser — use tool-presets / stacks instead.)
@@ -56,6 +58,7 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
          client->server: binary = stdin bytes, text JSON {"type":"resize","cols","rows"}
          default cmd when absent: user's shell (powershell.exe on Windows envs, /bin/sh -l else)
 - WS     /envs/{id}/desktop?kind=vnc|screen   -> VNC bytes or the framed screen protocol from docs/protocol.md §5 (Android uses kind=screen)
+- GET    /envs/{id}/desktop/credentials     -> ephemeral VNC password for providers that supply one (Tart)
 - GET    /envs/{id}/screenshot?w=800  -> image/png (0.1.5; providers implementing env.Screenshotter, e.g. hyperv — works while provisioning)
 - POST   /envs/{id}/open {"kind":"console"|"rdp"} -> 204 (0.1.5; opens a native viewer on the server host: vmconnect / mstsc)
 

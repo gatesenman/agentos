@@ -72,6 +72,7 @@ func (e *fakeVMEnv) Delete(context.Context) error {
 func (e *fakeVMEnv) Screenshot(context.Context, int) ([]byte, error) {
 	return []byte("\x89PNG\r\n\x1a\nfake"), nil
 }
+func (*fakeVMEnv) VNCPassword() string { return "temporary-vnc-test-password" }
 func (e *fakeVMEnv) OpenNative(_ context.Context, kind string) error {
 	e.p.mu.Lock()
 	e.p.opened = append(e.p.opened, kind)
@@ -94,6 +95,20 @@ func TestVMProvisionFlow(t *testing.T) {
 	})
 	if v.Config["vm_name"] == nil || len(v.SecretsSet) != 1 || v.SecretsSet[0] != "password" {
 		t.Fatalf("prepared/saved config missing: %+v", v)
+	}
+	credentialsPath := "/envs/" + v.ID + "/desktop/credentials"
+	anonymous := *h
+	anonymous.token = ""
+	if code := anonymous.do("GET", credentialsPath, nil, nil); code != 401 {
+		t.Fatalf("unauthenticated VNC credential request: %d", code)
+	}
+	credentials := h.req("GET", credentialsPath, nil)
+	defer credentials.Body.Close()
+	var payload map[string]string
+	err := json.NewDecoder(credentials.Body).Decode(&payload)
+	if err != nil || credentials.StatusCode != 200 || credentials.Header.Get("Cache-Control") != "no-store" ||
+		payload["password"] != "temporary-vnc-test-password" {
+		t.Fatalf("unexpected VNC credential response: %d, %v", credentials.StatusCode, err)
 	}
 	resp := h.req("GET", "/envs/"+v.ID+"/screenshot?w=640", nil)
 	b, _ := io.ReadAll(resp.Body)

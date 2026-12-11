@@ -11,15 +11,15 @@ AgentOS 的「桌面镜像」用于启动后能操作完整图形界面的环境
 | Ubuntu、Debian、Alpine、Fedora | LinuxServer Webtop 提供 `ubuntu-xfce`、`debian-xfce`、`alpine-xfce` 和 `fedora-kde`。 [镜像标签与架构](https://docs.linuxserver.io/images/docker-webtop/#version-tags) | 在「桌面镜像」选对应 Webtop 预设，在 Docker 宿主的浏览器打开。分发标签随上游更新，需要固定版本时记录镜像摘要。 |
 | Linux Mint 22 系列 | OSBoxes 提供第三方 Cinnamon 或 XFCE 预装磁盘，按版本提供 VDI 或 VMDK。 [下载页](https://www.osboxes.org/linux-mint/) | 需先转换成独立 VHDX 或 QCOW2。使用通用导入前，确认源盘的固件代数和转换后的启动兼容性。 |
 | Windows 11 24H2／25H2／26H2 | 本地用授权的 Windows 安装源装好桌面后，以 Sysprep 制作独立 VHDX 母盘。Azure 也提供符合订阅条件的预装桌面镜像。 [Sysprep](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep--generalize--a-windows-installation?view=windows-11) · [Azure 客户端镜像](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/client-images) · [Azure 版本公告](https://learn.microsoft.com/en-us/azure/virtual-desktop/whats-new) | 使用「Windows 11 桌面 · 导入系统盘」选择已有母盘。启动克隆前确认磁盘能脱离原 VM 的 TPM 和加密状态。也可连接已有的云桌面。 |
-| Windows 10 22H2 | 仅用于有明确需求的旧应用兼容测试，模板需自备。普通 Windows 10 已结束常规支持。 [Microsoft 生命周期](https://www.microsoft.com/en-us/windows/end-of-support) | 优先连接已有 Windows 10 电脑。AgentOS 尚无独立的 Windows 10 镜像预设。 |
-| macOS Sonoma 14／Sequoia 15／Tahoe 26 | 在兼容的 Apple Silicon Mac 上，使用 Apple 官方恢复 IPSW 通过 Virtualization.framework 安装，完成设置后保留 VM 模板。可用版本受宿主与恢复镜像兼容性约束。 [Apple 虚拟化文档](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine) · [Apple 许可](https://www.apple.com/legal/sla/) | 当前用「远程 Mac」接入已配置远程登录和屏幕共享的 Mac。AgentOS 尚无 IPSW 下载或 macOS 模板克隆流程。 |
+| Windows 10 22H2 | 旧应用兼容测试可使用自备的已安装系统盘。普通 Windows 10 已结束常规支持。 [Microsoft 生命周期](https://www.microsoft.com/en-us/windows/end-of-support) | 使用「Windows 10 桌面 · 导入系统盘」。UEFI 源盘选第二代，旧 BIOS 源盘选第一代。 |
+| macOS Sonoma 14／Sequoia 15／Tahoe 26 | 在兼容的 Apple Silicon Mac 上，通过 Tart 和 Virtualization.framework 使用 Apple 官方恢复 IPSW 安装桌面。可用版本取决于宿主与镜像。 [Apple 虚拟化文档](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine) · [Tart 文档](https://tart.run/) | 使用「macOS 桌面 · 本地模板克隆」从已完成设置的模板创建，或选「本地虚拟机 · macOS（Apple 官方 IPSW）」安装。也可连接已开启远程登录和屏幕共享的 Mac。 |
 
 ## 手机和平板
 
 | 系统与版本 | 图形系统来源 | 接入要求 |
 | --- | --- | --- |
 | Android 14／15／16 | Google 官方 Android Emulator 系统镜像。AgentOS 提供带主屏幕和 Google APIs 的 Pixel 6 预设。 | 在「移动设备」创建并启停虚拟手机。支持硬件虚拟化的 Windows、Linux 或 macOS 宿主可使用预设。已有真机、平板、折叠屏模拟器及 Google Play 镜像可通过 ADB 接入。 [AVD 文档](https://developer.android.com/studio/run/managing-avds) |
-| iOS／iPadOS 18、26 等 | 用兼容版本的 Xcode 下载对应 Simulator runtime，启动 iPhone 或 iPad 图形设备。 [Apple Simulator runtimes](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components) | 模拟器需要 Mac。需要 App Store 版应用、真机硬件或真实签名行为时，接入实体 iPhone／iPad 或受支持的真机云。AgentOS 尚无 iOS 提供方。 [Apple 真机和模拟器](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) |
+| iOS／iPadOS | 在 Mac 上用 Xcode 安装所需版本的 Simulator runtime，例如 iOS 26.5。 [Apple Simulator runtimes](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components) | 在「移动设备」选择 iPhone 或 iPad 模拟器。AgentOS 会匹配并启动已配置的设备。 |
 
 ### 创建 Android 虚拟手机
 
@@ -36,6 +36,16 @@ AgentOS 的「桌面镜像」用于启动后能操作完整图形界面的环境
 3. 在 AgentOS 新建向导选择「移动设备 → Android 真机或模拟器」，填写序列号，创建后打开「桌面」。支持点击、拖动滑动、长按以及工具栏中的返回、主屏幕和最近应用。ASCII 文本可通过粘贴面板输入。
 
 接入现有设备后，由现有工具管理其镜像和启停。删除接入记录会解除 AgentOS 关联。
+
+### 接入 iPhone／iPad 模拟器
+
+1. 在 AgentOS 的 macOS 宿主安装 Xcode 和对应版本的运行时，在 Xcode 中准备要使用的模拟设备。
+2. 在「移动设备」选择 iPhone 或 iPad。可在配置中指定设备的 UDID、名称或运行时。
+3. 从「桌面」打开屏幕。使用 idb 操作设备，也可点击工具栏的「在宿主 Mac 打开模拟器」并授予运行服务的账户 macOS 辅助功能权限。删除接入记录会保留模拟器及其数据。
+
+### 创建本地 macOS 虚拟机
+
+在支持 Virtualization.framework 的 Apple Silicon Mac 上安装 Tart。新建时可选 `latest` 下载 Apple 官方 IPSW，也可填写特定版本 IPSW 的本机绝对路径。首启完成系统设置后，可将关机的实例作为本地模板，后续从「macOS 桌面 · 本地模板克隆」创建独立 VM。普通移除保留虚拟机，永久删除才移除实例。AgentOS 服务重启后，如内置 VNC 连接已失效，可停止并启动该 VM 以重建连接。
 
 ## 厂商公开的 Bot 电脑环境
 

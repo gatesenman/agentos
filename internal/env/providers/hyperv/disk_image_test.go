@@ -47,3 +47,18 @@ func TestStandaloneQCOW2(t *testing.T) {
 		t.Fatal("accepted external data")
 	}
 }
+
+func TestWindows10DiskImport(t *testing.T) {
+	cfg := Config{GuestOS: GuestWindows10, Generation: 1}
+	cfg.applyDefaults()
+	if err := cfg.validate(); err == nil {
+		t.Fatal("Windows 10 must have a source disk")
+	}
+	cfg.DiskImagePath = filepath.Join(t.TempDir(), "windows10.vhdx")
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.isWindows() || cfg.Generation != 1 || cfg.ISOURL != "" || cfg.unattended() {
+		t.Fatalf("unexpected Windows import config: %+v", cfg)
+	}
+}

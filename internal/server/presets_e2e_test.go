@@ -126,7 +126,7 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 			t.Fatalf("tool-bundled preset %s must be removed from env-presets (use tool-presets)", id)
 		}
 	}
-	for _, id := range []string{"docker-webtop", "docker-webtop-debian", "docker-webtop-alpine", "docker-webtop-fedora", "hyperv-ubuntu-preinstalled", "hyperv-import-disk", "hyperv-windows11-import-disk"} {
+	for _, id := range []string{"docker-webtop", "docker-webtop-debian", "docker-webtop-alpine", "docker-webtop-fedora", "hyperv-ubuntu-preinstalled", "hyperv-import-disk", "hyperv-windows11-import-disk", "hyperv-windows10-import-disk"} {
 		if byID[id].Category != "desktop" {
 			t.Fatalf("missing desktop image preset %s: %+v", id, byID[id])
 		}

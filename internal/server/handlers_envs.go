@@ -26,6 +26,7 @@ import (
 	"github.com/agentos/agentos/internal/env/providers/agentosremote"
 	"github.com/agentos/agentos/internal/env/providers/android"
 	"github.com/agentos/agentos/internal/env/providers/hyperv"
+	"github.com/agentos/agentos/internal/env/providers/macosvm"
 	"github.com/agentos/agentos/internal/store"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -145,6 +146,7 @@ func (s *Server) routesEnvs(mux *http.ServeMux, authed func(http.HandlerFunc) ht
 	mux.Handle("PUT /api/v1/envs/{id}/files/content", withEnv(s.handleEnvPutFile))
 	mux.Handle("GET /api/v1/envs/{id}/exec", withEnv(s.handleEnvExec))
 	mux.Handle("GET /api/v1/envs/{id}/desktop", withEnv(s.handleEnvDesktop))
+	mux.Handle("GET /api/v1/envs/{id}/desktop/credentials", withEnv(s.handleEnvVNCCredentials))
 	mux.Handle("GET /api/v1/envs/{id}/screenshot", withEnv(s.handleEnvScreenshot))
 	mux.Handle("POST /api/v1/envs/{id}/open", withEnv(s.handleEnvOpenNative))
 
@@ -421,6 +423,15 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 		if row.Provider == android.AVDType {
 			// The stored API level identifies the system disk of the existing AVD.
 			newMap = prior
+		}
+		if row.Provider == macosvm.Type {
+			for _, key := range []string{"template", "ipsw_path", "cpus", "memory_mb", "disk_gb", "display", "vm_name"} {
+				if value, ok := prior[key]; ok {
+					newMap[key] = value
+				} else {
+					delete(newMap, key)
+				}
+			}
 		}
 		if row.Provider == "docker" && len(prior["container_id"]) > 0 &&
 			(string(prior["native_command"]) == "true" || len(prior["service_port"]) > 0) {
@@ -1147,6 +1158,20 @@ func (s screenSocket) WriteMessage(kind int, data []byte) error {
 		return err
 	}
 	return s.Conn.WriteMessage(kind, data)
+}
+
+func (s *Server) handleEnvVNCCredentials(w http.ResponseWriter, r *http.Request, row store.EnvRow) {
+	h, err := s.envs.handle(r.Context(), row)
+	if err != nil {
+		envErr(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if vnc, ok := h.(interface{ VNCPassword() string }); ok {
+		writeJSON(w, http.StatusOK, map[string]string{"password": vnc.VNCPassword()})
+		return
+	}
+	envErr(w, env.ErrUnsupported)
 }
 
 func (s *Server) handleEnvDesktop(w http.ResponseWriter, r *http.Request, row store.EnvRow) {
