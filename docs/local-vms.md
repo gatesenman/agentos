@@ -51,6 +51,22 @@ AgentOS 在 **Windows 宿主**上通过 **Hyper-V**（提供方 `hyperv`）**全
 
 Hyper-V 不可用时，AgentOS 会查找装有 `qemu-system-x86_64` 的 WSL 发行版。以 Ubuntu WSL2 为例，可在发行版中安装 `qemu-system-x86 qemu-utils ovmf swtpm`。新建虚拟机将记录所使用的发行版，供后续启动、停止和删除使用。KVM 无法初始化时，QEMU 会使用 TCG 软件模拟。
 
+### 从预装系统盘启动
+
+「Ubuntu 24.04 桌面 · 预装系统盘」下载固定版本的 Canonical VHDX 压缩包，验证 SHA-256 后缓存到 VM 存储根目录下的 `images`。Hyper-V 和 WSL QEMU 都直接从各自的 VHDX 副本开机。首次开机可能出现 Ubuntu 欢迎向导。QEMU 使用软件模拟时，首次账号配置可能耗时较长，可在「桌面」页查看进度。
+
+「从虚拟磁盘创建」可填写宿主绝对路径，使用已有的独立 VHDX，WSL QEMU 也支持独立 QCOW2。选择与源盘匹配的固件代数。AgentOS 保留原盘，管理和删除的是 VM 的副本。导入实例通过 Hyper-V 控制台或 QEMU 的「桌面」页完成来宾初始化。需要终端、文件或安装 AI 工具时，可以在来宾配置 SSH 后把它添加为 SSH 环境。
+
+### 远程桌面与 AI 环境
+
+新建向导的「桌面镜像」提供 Webtop Ubuntu XFCE、Debian XFCE、Alpine XFCE、Fedora KDE，以及预装虚拟磁盘入口。AI 环境分组提供 JupyterLab、PyTorch、TensorFlow、Ollama、vLLM、Open WebUI、n8n 和 ComfyUI。Notebook 的首次访问令牌可在容器终端用 `jupyter server list` 查看。Open WebUI 和 n8n 在首次访问时创建账号。Ollama 可以在容器终端拉取模型，vLLM 会在首次启动时下载预设模型。
+
+Windows、Linux、macOS 和移动设备的版本与宿主要求见[图形系统镜像目录](desktop-images.md)。
+
+应用入口出现在环境概览。Docker 把应用端口映射到宿主的 `127.0.0.1`，请在该宿主的浏览器打开。Webtop 使用浏览器视为安全上下文的本机回环地址。预设的数据卷在同一容器停启后保留。永久删除会清掉这些卷，需要保留的项目请先备份。
+
+带 NVIDIA 标签的预设需要宿主 NVIDIA 驱动和 Docker GPU 支持。用 Windows 时，需要 Docker Desktop 的 WSL2 后端和支持 WSL2 的 NVIDIA 驱动。JupyterLab、TensorFlow 和 Ollama CPU 预设可在没有 GPU 的宿主运行。
+
 QEMU 提供内嵌控制台和安装画面。CPU、内存和磁盘等选项在创建时确定。缺少安装介质时，可从同一环境填写管理端上的 ISO 路径并继续创建。Ubuntu 无人值守安装会先让安装器关机，再从虚拟磁盘启动。软件模拟下安装耗时取决于宿主性能。系统盘启动后可先使用桌面控制台，Ubuntu 联网后会由 `agentos-packages.service` 安装 OpenSSH。
 
 ## macOS

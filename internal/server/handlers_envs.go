@@ -407,7 +407,20 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 			prior[key] = val
 		}
 		preserveReadOnlyConfig(schema, newMap, prior)
+		if row.Provider == "docker" && len(prior["container_id"]) > 0 &&
+			(string(prior["native_command"]) == "true" || len(prior["service_port"]) > 0) {
+			// An existing app container keeps the startup and bind configuration
+			// it was created with. Apply label changes without editing its config.
+			newMap = prior
+		}
 		if row.Provider == hyperv.Type {
+			for _, key := range []string{"disk_image", "disk_image_path"} {
+				if value, ok := prior[key]; ok {
+					newMap[key] = value
+				} else {
+					delete(newMap, key)
+				}
+			}
 			if string(prior["backend"]) == `"qemu-wsl"` {
 				// The launch script and disk have already been generated. Only
 				// update the pending install media before provisioning resumes.
@@ -559,10 +572,15 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 	row = current
 	if start && row.Provider == hyperv.Type {
 		var pending struct {
-			Backend  string `json:"backend"`
-			NeedsISO bool   `json:"needs_iso"`
+			Backend       string `json:"backend"`
+			NeedsISO      bool   `json:"needs_iso"`
+			DiskImage     string `json:"disk_image"`
+			DiskImagePath string `json:"disk_image_path"`
+			Phase         string `json:"phase"`
 		}
-		if json.Unmarshal(row.Config, &pending) == nil && pending.Backend == hyperv.BackendQEMUWSL && pending.NeedsISO {
+		if json.Unmarshal(row.Config, &pending) == nil &&
+			((pending.Backend == hyperv.BackendQEMUWSL && pending.NeedsISO) ||
+				((pending.DiskImage != "" || pending.DiskImagePath != "") && pending.Phase != hyperv.PhaseReady)) {
 			provider, _ := env.Get(row.Provider)
 			rec, err := m.full(row)
 			if err != nil {

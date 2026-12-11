@@ -24,6 +24,7 @@ import (
 type presetView struct {
 	ID        string         `json:"id"`
 	Provider  string         `json:"provider"`
+	Category  string         `json:"category"`
 	Name      string         `json:"name"`
 	BaseName  string         `json:"base_name"`
 	Config    map[string]any `json:"config"`
@@ -124,6 +125,14 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 		if _, ok := byID[id]; ok {
 			t.Fatalf("tool-bundled preset %s must be removed from env-presets (use tool-presets)", id)
 		}
+	}
+	for _, id := range []string{"docker-webtop", "docker-webtop-debian", "docker-webtop-alpine", "docker-webtop-fedora", "hyperv-ubuntu-preinstalled", "hyperv-import-disk", "hyperv-windows11-import-disk"} {
+		if byID[id].Category != "desktop" {
+			t.Fatalf("missing desktop image preset %s: %+v", id, byID[id])
+		}
+	}
+	if cfg := byID["hyperv-windows11-import-disk"].Config; cfg["guest_os"] != "windows-11" || cfg["disk_image_path"] != "" {
+		t.Fatalf("Windows desktop import must ask for a disk: %+v", cfg)
 	}
 	for _, id := range []string{"hyperv-macos", "virtualbox"} {
 		if byID[id].Available {

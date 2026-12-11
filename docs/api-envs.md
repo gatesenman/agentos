@@ -7,16 +7,17 @@ All under /api/v1, same auth as the rest (cookie/bearer). JSON errors as in api.
 - POST /providers/{type}/test  {config} -> {ok:true} | error
 
 ## Presets (machine = 虚拟电脑, 0.1.3+; local VMs 0.1.4+)
-- GET  /env-presets[?refresh=1]      -> [EnvPreset]  {id, provider, category (agentos|container|ssh|vm), name, name_en, description, description_en,
+- GET  /env-presets[?refresh=1]      -> [EnvPreset]  {id, provider, category (desktop|agentos|container|ai|ssh|vm), name, name_en, description, description_en,
                                         icon, base_name, config, labels?, tags?, note?, available, reason?, help_url?}
-  Machine (虚拟电脑) presets only — provisioning the Agent OS instance / Docker container / SSH join / Hyper-V local VM. No bundled tool install.
+  Each preset provisions an AgentOS instance, a Docker container, an SSH connection or a local VM. Webtop and the AI presets run software bundled in their Docker images.
   Availability is probed per provider (Docker: provider Test; 本机 SSH: TCP + key login; Hyper-V: Get-VM) and cached ~60 s; refresh=1 re-probes.
   Presets: agentos-desktop, agentos-remote, docker-desktop (Ubuntu **容器** · XFCE),
   docker-debian-desktop (Debian 13 **容器** · XFCE + Plank),
   docker-ubuntu-server, docker-alpine, docker-debian, docker-fedora, docker-python, docker-node, ssh-local,
   ssh-remote (user-supplied address and credentials, no AgentOS installation on the target);
   **0.1.4 local VMs:** hyperv-ubuntu-2404, hyperv-windows11, hyperv-macos (always grey on Windows; alt_preset "ssh-mac"), hyperv-fedora;
-  **0.1.5:** all hyperv presets are zero-touch (ISO auto-download + unattended install + generated account); new preset ssh-mac (remote Mac via SSH + Screen Sharing);
+  **0.1.5:** Hyper-V ISO presets support unattended installation; ssh-mac connects via SSH and Screen Sharing.
+  hyperv-ubuntu-preinstalled boots a verified Ubuntu desktop VHDX from Canonical. hyperv-import-disk and hyperv-windows11-import-disk copy and boot an existing standalone VHDX (or QCOW2 on WSL/QEMU).
   EnvPreset may carry alt_preset (compliant alternative shown on an unavailable card).
   virtualbox still greyed (provider not shipped). See docs/local-vms.md.
   (Removed in 0.1.3: agentos-claude, docker-claude, docker-browser — use tool-presets / stacks instead.)
@@ -35,8 +36,9 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
          (recorded on the EnvView as a suggestion) but is **not** auto-installed. Clients must call
          POST /envs/{id}/stacks/{stack}/install after the env is running.
 - GET    /envs/{id}                   -> EnvView
+         A running Docker app can report `status.extra.service_url` when its application port is published on the local Docker host's loopback address.
 - PATCH  /envs/{id} {name?, labels?, config?} -> EnvView
-         Provider-owned config fields and the allocated VM storage root are preserved. QEMU machine settings are fixed at creation, with ISO fields editable when media is needed.
+         Provider-owned config fields and the allocated VM storage root are preserved. QEMU machine settings are fixed at creation, with ISO fields editable when media is needed. Existing Docker apps keep their container startup configuration.
 - DELETE /envs/{id}?purge=1           -> 204 (purge = also delete underlying VM disks or container/instance data; without purge, VM and container resources stay on disk)
 - POST   /envs/{id}/start | /stop | /test       -> EnvView
          Starting a WSL/QEMU VM waiting for an ISO returns 202 and resumes provisioning.

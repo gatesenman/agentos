@@ -46,7 +46,7 @@ func (provider) CapabilitiesFor(rec *env.Record) []env.Capability {
 	if c.hasGuestAccess() {
 		caps = append(caps, env.CapExec, env.CapFiles, env.CapInstallAgent)
 	}
-	if c.EnableVNC {
+	if c.usesDiskImage() && c.usingQEMU() || !c.usesDiskImage() && c.EnableVNC {
 		caps = append(caps, env.CapDesktopVNC)
 	}
 	return caps
@@ -218,18 +218,26 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		return provider{}.createQEMUWSL(ctx, rec, &c, save)
 	}
 
-	// 1. install media (Hyper-V path)
+	// 1. Boot media (Hyper-V path).
 	c.Phase = PhaseDownload
-	isoPath, needsISO, note, err := resolveISO(ctx, &c)
-	if err != nil {
-		return err
+	var isoPath string
+	if c.usesDiskImage() {
+		if err := prepareHyperVDisk(ctx, c); err != nil {
+			return err
+		}
+	} else {
+		path, needsISO, note, err := resolveISO(ctx, &c)
+		if err != nil {
+			return err
+		}
+		c.NeedsISO, c.Notes = needsISO, note
+		isoPath = path
 	}
-	c.NeedsISO, c.Notes = needsISO, note
 	if isoPath != "" {
 		c.ISOPath = isoPath
 	}
-	if needsISO {
-		env.Logf(ctx, "warn", "%s", note)
+	if c.NeedsISO {
+		env.Logf(ctx, "warn", "%s", c.Notes)
 	}
 
 	if c.GuestOS == GuestUbuntu2404 && isoPath != "" {
@@ -277,8 +285,12 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	if created.TPM != "" {
 		env.Logf(ctx, "info", "虚拟 TPM / vTPM: %s", created.TPM)
 	}
+	phase := PhaseInstall
+	if c.usesDiskImage() {
+		phase = PhaseCreate
+	}
 	save(map[string]any{"vm_id": c.VMID, "vm_name": c.VMName, "switch_name": c.SwitchName, "iso_path": c.ISOPath,
-		"needs_iso": c.NeedsISO, "notes": c.Notes, "phase": PhaseInstall})
+		"needs_iso": c.NeedsISO, "notes": c.Notes, "phase": phase})
 
 	// 4. boot (+ keystrokes for the installer boot menu on a fresh VM)
 	started := time.Now()
@@ -296,6 +308,11 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		env.Logf(ctx, "info", "虚拟机已在运行，继续等待安装完成 / VM already running, resuming wait")
 	}
 
+	if c.usesDiskImage() {
+		save(map[string]any{"phase": PhaseReady, "notes": diskImageNote})
+		env.Logf(ctx, "info", "%s", diskImageNote)
+		return nil
+	}
 	if c.NeedsISO || !c.unattended() {
 		if c.NeedsISO {
 			c.Notes = nextStepISO(c)

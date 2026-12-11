@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -144,6 +145,9 @@ func (provider) createQEMUWSL(ctx context.Context, rec *env.Record, c *Config, s
 	}
 	wslDir := winToWSL(dir)
 	runtimeDir := qemuRuntimeDir(rec.ID)
+	if c.usesDiskImage() {
+		return createQEMUFromDisk(ctx, rec.ID, dir, c, save)
+	}
 
 	// The running guest owns both ports. Reusing them also lets a restarted
 	// service finish the disk handoff if the installer exited while it was down.
@@ -289,6 +293,67 @@ func (provider) createQEMUWSL(ctx context.Context, rec *env.Record, c *Config, s
 	env.Logf(ctx, "info", "%s", installBanner(*c))
 	c.Phase = PhaseInstall
 	return waitForQEMUGuest(ctx, *c, rec.ID, save)
+}
+
+func createQEMUFromDisk(ctx context.Context, id, dir string, c *Config, save func(map[string]any)) error {
+	distro, runtimeDir := defaultDistro(*c), qemuRuntimeDir(id)
+	wslDir := winToWSL(dir)
+	name, _ := qemuImportedDisk(*c)
+	dest := filepath.Join(dir, name)
+	if _, err := os.Stat(dest); errors.Is(err, os.ErrNotExist) {
+		save(map[string]any{"phase": PhaseDownload, "qemu_runtime": runtimeDir})
+		if err := importQEMUDisk(ctx, *c, dir, dest); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if err := reserveQEMUPorts(ctx, c, save); err != nil {
+		return err
+	}
+	save(map[string]any{"phase": PhaseCreate, "qemu_runtime": runtimeDir})
+	if err := writeQEMURunScript(filepath.Join(dir, "run.sh"), wslDir, runtimeDir, "", "", *c,
+		c.SSHHostPort, c.QEMUVNCPort-5900, c.isWindows(), nil); err != nil {
+		return err
+	}
+	if err := qemuLaunch(ctx, distro, wslDir, runtimeDir); err != nil {
+		return err
+	}
+	save(map[string]any{"phase": PhaseReady, "guest_address": "127.0.0.1", "needs_iso": false, "notes": diskImageNote})
+	env.Logf(ctx, "info", "%s", diskImageNote)
+	return nil
+}
+
+func importQEMUDisk(ctx context.Context, c Config, dir, dest string) error {
+	source, cleanup, err := diskImageSource(ctx, c, dir)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	_, format := qemuImportedDisk(c)
+	if format == "qcow2" {
+		if err := checkStandaloneQCOW2(source); err != nil {
+			return err
+		}
+	}
+	// Open the image with its actual driver before copying. The vhdx driver
+	// rejects differencing disks and unsupported VHDX features.
+	cmd := fmt.Sprintf("qemu-img info -f %s %s", format, shellQuote(winToWSL(source)))
+	if _, err := wslBash(ctx, defaultDistro(c), cmd); err != nil {
+		return fmt.Errorf("检查虚拟磁盘 / validate virtual disk: %w", err)
+	}
+	if c.DiskImagePath == "" {
+		return os.Rename(source, dest)
+	}
+	env.Logf(ctx, "info", "复制虚拟磁盘 / copying virtual disk")
+	return copyImportedDisk(ctx, source, dest)
+}
+
+func qemuImportedDisk(c Config) (name, format string) {
+	if strings.EqualFold(filepath.Ext(c.DiskImagePath), ".qcow2") {
+		return "disk.qcow2", "qcow2"
+	}
+	return "disk.vhdx", "vhdx"
 }
 
 func reserveQEMUPorts(ctx context.Context, c *Config, save func(map[string]any)) error {
@@ -487,6 +552,9 @@ func writeQEMURunScript(hostPath, wslDir, runtimeDir, isoWSL, seedHost string, c
 	// Ubuntu Desktop: SeaBIOS + optional -kernel (direct boot). OVMF + GRUB QMP
 	// racing Esc/c was unreliable; -kernel/-append injects autoinstall stably.
 	useOVMF := c.GuestOS != GuestUbuntu2404
+	if c.usesDiskImage() {
+		useOVMF = c.Generation == 2
+	}
 	varsFile := "vars.fd"
 	var b strings.Builder
 	b.WriteString("#!/bin/bash\nset -e\n")
@@ -535,10 +603,21 @@ func writeQEMURunScript(hostPath, wslDir, runtimeDir, isoWSL, seedHost string, c
 				fmt.Fprintf(&b, "  -drive file=%s,media=cdrom,if=none,id=cd1,readonly=on -device ide-cd,drive=cd1,bus=ide.1 \\\n", shellQuote(seedWSL))
 			}
 		}
+	} else if c.usesDiskImage() {
+		name, format := qemuImportedDisk(c)
+		device := "virtio-blk-pci,drive=hd"
+		if c.isWindows() {
+			device = "ide-hd,drive=hd,bus=ide.0"
+		}
+		fmt.Fprintf(&b, "  -drive file=%s,if=none,id=hd,format=%s -device %s,bootindex=1 \\\n", name, format, device)
 	} else {
 		b.WriteString("  -drive file=disk.qcow2,if=none,id=hd,format=qcow2 -device virtio-blk-pci,drive=hd,bootindex=1 \\\n")
 	}
-	fmt.Fprintf(&b, "  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:%d-:22 -device virtio-net-pci,netdev=n0 \\\n", sshPort)
+	nic := "virtio-net-pci"
+	if c.usesDiskImage() && c.isWindows() {
+		nic = "e1000e"
+	}
+	fmt.Fprintf(&b, "  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:%d-:22 -device %s,netdev=n0 \\\n", sshPort, nic)
 	// AF_UNIX under $RT (Linux FS). DrvFS /mnt/* returns ENOTSUP on bind().
 	fmt.Fprintf(&b, "  -vga std -usb -device usb-tablet -vnc 127.0.0.1:%d -qmp unix:$RT/qmp.sock,server,nowait $EXTRA \\\n", vncDisp)
 	serial := "serial.log"
@@ -712,7 +791,7 @@ func (e *hypervEnv) qemuStatus(ctx context.Context) (env.Status, error) {
 				phase = PhaseReady
 			}
 		}
-		if phase == PhaseReady && e.cfg.GuestUser != "" {
+		if phase == PhaseReady && e.cfg.hasGuestAccess() {
 			msg = fmt.Sprintf("运行中 · 账户 %s", e.cfg.GuestUser)
 		} else if phase == PhaseInstall {
 			msg = "安装中（经 WSL QEMU）"
@@ -732,7 +811,7 @@ func (e *hypervEnv) qemuStatus(ctx context.Context) (env.Status, error) {
 		"backend": BackendQEMUWSL, "guest_os": e.cfg.GuestOS,
 		"fallback": "经 WSL QEMU",
 	}
-	if e.cfg.SSHHostPort > 0 {
+	if e.cfg.SSHHostPort > 0 && !e.cfg.usesDiskImage() {
 		extra["ssh"] = fmt.Sprintf("%s@127.0.0.1:%d", e.cfg.GuestUser, e.cfg.SSHHostPort)
 		extra["ssh_host_port"] = strconv.Itoa(e.cfg.SSHHostPort)
 	}

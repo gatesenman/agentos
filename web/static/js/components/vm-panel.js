@@ -80,6 +80,7 @@ function secretField(value) {
 export function vmAccessCard(e) {
   const c = e.config || {};
   const qemu = usesQEMU(e);
+  const imported = c.disk_image || c.disk_image_path;
   const win = c.guest_os === 'windows-11';
   const fedora = c.guest_os === 'fedora-workstation';
   const ip = e.status?.address || c.guest_address || '';
@@ -90,16 +91,16 @@ export function vmAccessCard(e) {
     h('div', { class: 'card-h' }, h('h3', {}, icon('key'), t('vm.access'))),
     h('div', { class: 'kv' },
       kv(t('vm.os'), t('vm.os.' + (c.guest_os || 'custom'))),
-      c.guest_user ? kv(t('vm.user'), h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono selectable' }, c.guest_user), h('button', { type: 'button', class: 'btn xs subtle', onclick: () => copyText(c.guest_user) }, icon('copy')))) : null,
+      !imported && c.guest_user ? kv(t('vm.user'), h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'mono selectable' }, c.guest_user), h('button', { type: 'button', class: 'btn xs subtle', onclick: () => copyText(c.guest_user) }, icon('copy')))) : null,
       c.guest_password ? kv(t('vm.password'), secretField(c.guest_password)) : null,
       ip ? kv('IP', h('span', { class: 'mono selectable' }, ip)) : null,
-      ip && c.guest_user ? kv('SSH', h('span', { class: 'mono selectable' }, `${c.guest_user}@${ip}${qemu && c.ssh_host_port ? ':' + c.ssh_host_port : ''}`)) : null,
+      !imported && ip && c.guest_user ? kv('SSH', h('span', { class: 'mono selectable' }, `${c.guest_user}@${ip}${qemu && c.ssh_host_port ? ':' + c.ssh_host_port : ''}`)) : null,
       c.install_seconds ? kv(t('vm.installTime'), `${Math.floor(c.install_seconds / 60)} ${t('vm.min')} ${c.install_seconds % 60} ${t('vm.sec')}`) : null,
       c.vm_name ? kv(qemu ? 'QEMU' : 'Hyper-V', h('span', { class: 'mono selectable' }, c.vm_name)) : null,
       c.store_root ? kv(t('vm.storage'), h('span', { class: 'mono selectable' }, c.store_root)) : null),
     h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:12px' },
       hasDesk ? h('a', { class: 'btn sm accent' + (running ? '' : ' disabled'), href: `#/envs/${enc(e.id)}/desktop`, 'data-act': 'vm-desktop' }, icon('screen'), t('vm.openDesktop')) : null,
-      win && !qemu ? h('button', { type: 'button', class: 'btn sm' + (hasDesk ? '' : ' accent'), disabled: !running || !ip, 'data-act': 'vm-rdp', onclick: () => openNative(e, 'rdp') }, icon('monitor'), t('vm.openRDP')) : null,
+      !imported && win && !qemu ? h('button', { type: 'button', class: 'btn sm' + (hasDesk ? '' : ' accent'), disabled: !running || !ip, 'data-act': 'vm-rdp', onclick: () => openNative(e, 'rdp') }, icon('monitor'), t('vm.openRDP')) : null,
       qemu ? null : h('button', { type: 'button', class: 'btn sm', 'data-act': 'vm-console', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole'))),
-    running ? h('div', { class: 'small muted', style: 'margin-top:8px' }, t(qemu ? 'vm.hintQEMU' : win ? 'vm.hintWin' : fedora ? 'vm.hintFedora' : 'vm.hintUbuntu')) : null);
+    running ? h('div', { class: 'small muted', style: 'margin-top:8px' }, t(imported ? 'vm.hintImported' : qemu ? 'vm.hintQEMU' : win ? 'vm.hintWin' : fedora ? 'vm.hintFedora' : 'vm.hintUbuntu')) : null);
 }

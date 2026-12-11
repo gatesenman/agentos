@@ -16,6 +16,7 @@ import (
 	"github.com/agentos/agentos/internal/env"
 	"github.com/agentos/agentos/internal/env/providers/agentoslocal"
 	"github.com/agentos/agentos/internal/env/providers/agentosremote"
+	dockerprov "github.com/agentos/agentos/internal/env/providers/docker"
 	"github.com/agentos/agentos/internal/env/providers/hyperv"
 	sshprov "github.com/agentos/agentos/internal/env/providers/ssh"
 	"github.com/agentos/agentos/internal/stacks"
@@ -30,7 +31,7 @@ import (
 type EnvPreset struct {
 	ID            string            `json:"id"`
 	Provider      string            `json:"provider"`
-	Category      string            `json:"category"` // agentos | container | ssh | vm
+	Category      string            `json:"category"` // desktop | agentos | container | ai | ssh | vm
 	Name          string            `json:"name"`
 	NameEn        string            `json:"name_en"`
 	Description   string            `json:"description"`
@@ -130,17 +131,21 @@ func (s *Server) presetDefs() []EnvPreset {
 			Name: "远程 Agent OS（加入另一台电脑）", NameEn: "Remote Agent OS (enroll another PC)",
 			Description: "登记另一台电脑：创建后显示一条加入命令，在目标机器上运行即可接入。", DescriptionEn: "Enroll another computer: run the shown join command on it.",
 			BaseName: "远程电脑", Config: rawJSON(map[string]any{"desktop": "host"}), Tags: []string{"Windows", "Linux", "macOS"}},
-		{ID: "docker-desktop", Provider: "docker", Category: "container", Icon: "desktop",
+		{ID: "docker-desktop", Provider: "docker", Category: "desktop", Icon: "desktop",
 			Name: "Ubuntu Desktop（容器）· XFCE", NameEn: "Ubuntu Desktop (container) · XFCE",
 			Description: "Docker 容器（非本机虚拟机）：Ubuntu 24.04 + XFCE 图形桌面（非控制台；面板/壁纸/文件管理器，VNC），2 核 / 4 GB。一键开通，不预装 AI 工具。", DescriptionEn: "Ubuntu 24.04 XFCE graphical desktop container (not a console; panel/wallpaper/file manager via VNC), 2 CPU / 4 GB. Machine only.",
 			BaseName: "Ubuntu 桌面", Config: rawJSON(map[string]any{"desktop": true, "cpus": 2, "memory_mb": 4096}), Tags: []string{"推荐", "桌面", "Ubuntu"}},
-		{ID: "docker-debian-desktop", Provider: "docker", Category: "container", Icon: "desktop",
+		{ID: "docker-debian-desktop", Provider: "docker", Category: "desktop", Icon: "desktop",
 			Name: "Debian 桌面（容器）· XFCE", NameEn: "Debian Desktop (container) · XFCE",
 			Description: "Docker 容器：Debian 13（trixie）+ XFCE + Plank 底栏（浏览器/终端，贴近 AgentOS 机器人桌面），VNC，2 核 / 4 GB。首次创建会自动构建镜像（约数分钟至十几分钟）。", DescriptionEn: "Debian 13 (trixie) + XFCE + Plank dock container (browser/terminal, AgentOS bot desktop look) via VNC, 2 CPU / 4 GB. First create builds the image.",
 			BaseName: "Debian 桌面", Config: rawJSON(map[string]any{
 				"desktop": true, "cpus": 2, "memory_mb": 4096,
 				"image": "localhost/agentos-debian-desktop:0.1.22",
 			}), Tags: []string{"推荐", "桌面", "Debian"}},
+		webtopPreset("docker-webtop", "Ubuntu XFCE", "ubuntu-xfce"),
+		webtopPreset("docker-webtop-debian", "Debian XFCE", "debian-xfce"),
+		webtopPreset("docker-webtop-alpine", "Alpine XFCE", "alpine-xfce"),
+		webtopPreset("docker-webtop-fedora", "Fedora KDE", "fedora-kde"),
 		{ID: "docker-python", Provider: "docker", Category: "container", Icon: "python",
 			Name: "Python 3.12 沙箱镜像", NameEn: "Python 3.12 sandbox image",
 			Description: "python:3.12-slim 隔离容器（镜像自带 Python，不另装 AI 工具）。", DescriptionEn: "Isolated python:3.12-slim container (image has Python; no extra tool install).",
@@ -160,7 +165,27 @@ func (s *Server) presetDefs() []EnvPreset {
 			Description: "按地址和账户连接已有 Windows、Linux 或 Mac，使用终端、SFTP 和 SSH 隧道内的 VNC 桌面。无需在远程电脑安装 AgentOS。", DescriptionEn: "Connect an existing Windows, Linux or Mac by address and account. Use terminal, SFTP, or VNC over SSH. No AgentOS installation on the remote computer required.",
 			BaseName: "远程 SSH 电脑", Config: rawJSON(map[string]any{"host": "", "port": 22, "user": "", "host_key_policy": "tofu"}),
 			Tags: []string{"Windows", "Linux", "macOS"}},
-		// 本机虚拟机（Hyper-V）— 与 Docker「容器」清晰区分。0.1.5：全自动安装（零操作）。
+		{ID: "hyperv-ubuntu-preinstalled", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+			Name: "Ubuntu 24.04 桌面 · 预装系统盘", NameEn: "Ubuntu 24.04 Desktop · Preinstalled",
+			Description:   "下载并校验 Canonical 官方桌面系统盘，然后从副本开机。首次开机完成 Ubuntu 欢迎向导。4 vCPU / 8 GB。",
+			DescriptionEn: "Download and verify Canonical's desktop disk, then boot a copy. Complete Ubuntu setup on first boot. 4 vCPU / 8 GB.",
+			BaseName:      "Ubuntu 预装桌面", Config: rawJSON(map[string]any{
+				"guest_os": "ubuntu-24.04", "disk_image": hyperv.UbuntuDesktopDisk, "cpus": 4, "memory_mb": 8192,
+			}), Tags: []string{"桌面", "预装", "Ubuntu"}},
+		{ID: "hyperv-import-disk", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+			Name: "从虚拟磁盘创建", NameEn: "Create from a virtual disk",
+			Description:   "复制并启动已安装系统的 VHDX，WSL QEMU 也可导入独立 QCOW2。保留源磁盘。",
+			DescriptionEn: "Copy and boot a preinstalled VHDX or, with WSL QEMU, a standalone QCOW2. The source disk is kept.",
+			BaseName:      "预装虚拟机", Config: rawJSON(map[string]any{
+				"guest_os": "custom", "disk_image_path": "", "cpus": 4, "memory_mb": 8192,
+			}), Tags: []string{"系统盘", "VHDX", "QCOW2"}},
+		{ID: "hyperv-windows11-import-disk", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+			Name: "Windows 11 桌面 · 导入系统盘", NameEn: "Windows 11 Desktop · Import disk",
+			Description:   "从你已有的 Windows 11 桌面系统盘副本启动。Hyper-V 使用 VHDX，WSL QEMU 也支持独立 QCOW2。",
+			DescriptionEn: "Boot a copy of your existing Windows 11 desktop disk. Use VHDX with Hyper-V or VHDX or standalone QCOW2 with WSL QEMU.",
+			BaseName:      "Windows 11 预装桌面", Config: rawJSON(map[string]any{
+				"guest_os": "windows-11", "disk_image_path": "", "cpus": 4, "memory_mb": 8192, "generation": 2,
+			}), Tags: []string{"Windows", "VHDX", "QCOW2"}},
 		{ID: "hyperv-ubuntu-2404", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
 			Name: "本地虚拟机 · Ubuntu 24.04 桌面", NameEn: "Local VM · Ubuntu 24.04 Desktop",
 			Description: "全自动安装（零操作）：应用内在线下载 Ubuntu 24.04.5 LTS 桌面官方镜像，无人值守安装中文 GNOME 桌面并自动登录；内嵌桌面（VNC）、终端、文件开箱即用。8 vCPU / 16 GB / 80 GB。", DescriptionEn: "Zero-touch in-app download of Ubuntu 24.04 Desktop, unattended Chinese GNOME, embedded VNC desktop + terminal/files. 8 vCPU / 16 GB / 80 GB.",
@@ -221,7 +246,63 @@ func (s *Server) presetDefs() []EnvPreset {
 			Description: "通过 VirtualBox 创建虚拟机（尚未接入；请用本机虚拟机 Hyper-V 或 Docker）。", DescriptionEn: "VirtualBox not wired yet; use Hyper-V or Docker.",
 			BaseName: "VirtualBox", Config: rawJSON(map[string]any{}), Tags: []string{"跨平台", "即将支持"}},
 	}
-	return list
+	return append(list, aiPresets()...)
+}
+
+func webtopPreset(id, desktop, tag string) EnvPreset {
+	name := "Webtop · " + desktop
+	return EnvPreset{ID: id, Provider: "docker", Category: "desktop", Icon: "desktop",
+		Name: name, NameEn: name, BaseName: name, Tags: []string{"桌面", "Docker"},
+		Description:   "拉取预装图形桌面，使用本机浏览器打开。桌面数据保存在独立卷。",
+		DescriptionEn: "Pull a ready-made graphical desktop and open it in a local browser. Desktop data has its own volume.",
+		Config: rawJSON(dockerprov.Config{
+			Image: "lscr.io/linuxserver/webtop:" + tag, NativeCommand: true, ServicePort: 3000,
+			ShmMB: 1024, DataDirs: []string{"/config"},
+		})}
+}
+
+func aiPresets() []EnvPreset {
+	// Published images provide the app and its native startup command. AgentOS
+	// owns each container and its data volumes, and publishes only on loopback.
+	preset := func(id, name, description, descriptionEn string, cfg dockerprov.Config) EnvPreset {
+		return EnvPreset{ID: "docker-" + id, Provider: "docker", Category: "ai", Icon: "docker",
+			Name: name, NameEn: name, BaseName: name, Description: description,
+			DescriptionEn: descriptionEn, Config: rawJSON(cfg)}
+	}
+	return []EnvPreset{
+		preset("jupyterlab", "JupyterLab",
+			"预装 NumPy、pandas、SciPy 和 scikit-learn。用终端里的 jupyter server list 查看访问令牌。", "Includes NumPy, pandas, SciPy and scikit-learn. Run jupyter server list in the terminal for the access token.",
+			dockerprov.Config{Image: "quay.io/jupyter/scipy-notebook:python-3.12", NativeCommand: true, ServicePort: 8888, DataDirs: []string{"/home/jovyan/work"}}),
+		preset("pytorch-notebook", "PyTorch · Jupyter",
+			"CPU 版 PyTorch Notebook。用终端里的 jupyter server list 查看访问令牌。", "CPU PyTorch notebooks. Run jupyter server list in the terminal for the access token.",
+			dockerprov.Config{Image: "quay.io/jupyter/pytorch-notebook:python-3.12", NativeCommand: true, ServicePort: 8888, ShmMB: 1024, DataDirs: []string{"/home/jovyan/work"}}),
+		preset("pytorch", "PyTorch · NVIDIA CUDA",
+			"预装 PyTorch 和 CUDA 的训练终端，需要 Docker 能访问 NVIDIA GPU。", "Training terminal with PyTorch and CUDA. Requires NVIDIA GPU access in Docker.",
+			dockerprov.Config{Image: "pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime", GPU: true, ShmMB: 1024, DataDirs: []string{"/workspace"}}),
+		preset("tensorflow", "TensorFlow · Jupyter",
+			"在浏览器用 Notebook 运行 TensorFlow，支持 CPU。用终端里的 jupyter server list 查看访问令牌。", "TensorFlow notebooks with CPU support. Run jupyter server list in the terminal for the access token.",
+			dockerprov.Config{Image: "tensorflow/tensorflow:2.22.0-jupyter", NativeCommand: true, ServicePort: 8888, DataDirs: []string{"/tf"}}),
+		preset("ollama", "Ollama · CPU",
+			"本地模型服务，可从终端拉取所需模型。", "Local model server. Pull models from the terminal as needed.",
+			dockerprov.Config{Image: "ollama/ollama:0.40.22", NativeCommand: true, ServicePort: 11434, DataDirs: []string{"/root/.ollama"}}),
+		preset("ollama-gpu", "Ollama · NVIDIA GPU",
+			"GPU 加速的本地模型服务，需要 Docker 能访问 NVIDIA GPU。", "GPU-accelerated local models. Requires NVIDIA GPU access in Docker.",
+			dockerprov.Config{Image: "ollama/ollama:0.40.22", NativeCommand: true, GPU: true, ServicePort: 11434, DataDirs: []string{"/root/.ollama"}}),
+		preset("vllm", "vLLM · NVIDIA GPU",
+			"OpenAI 兼容推理服务，首次启动下载 Qwen2.5-0.5B。需要 NVIDIA GPU，可在创建前修改模型和参数。", "OpenAI-compatible inference. Downloads Qwen2.5-0.5B on first start. Requires NVIDIA; customize the model and arguments before creating.",
+			dockerprov.Config{Image: "vllm/vllm-openai:v0.33.0", NativeCommand: true, GPU: true, ShmMB: 1024,
+				ServicePort: 8000, Args: []string{"--model", "Qwen/Qwen2.5-0.5B-Instruct", "--max-model-len", "4096"}, DataDirs: []string{"/root/.cache/huggingface"}}),
+		preset("open-webui", "Open WebUI",
+			"浏览器对话工作台。首次打开创建管理员，再连接可访问的模型服务。", "Browser chat workspace. Create the first admin, then connect a reachable model server.",
+			dockerprov.Config{Image: "ghcr.io/open-webui/open-webui:main", NativeCommand: true, ServicePort: 8080, DataDirs: []string{"/app/backend/data"}}),
+		preset("n8n", "n8n",
+			"带 AI 节点的工作流编辑器。首次打开创建所有者账号。", "Workflow editor with AI nodes. Create the owner account on first use.",
+			dockerprov.Config{Image: "docker.n8n.io/n8nio/n8n:latest", NativeCommand: true, ServicePort: 5678, DataDirs: []string{"/home/node/.n8n"}}),
+		preset("comfyui", "ComfyUI · NVIDIA GPU",
+			"图像生成工作流。使用社区镜像，需要支持 CUDA 13 的 NVIDIA 驱动，启动后添加模型。", "Image generation workflows. Uses a community image and needs NVIDIA drivers supporting CUDA 13. Add models after startup.",
+			dockerprov.Config{Image: "yanwk/comfyui-boot:cu130-slim-v2", NativeCommand: true, GPU: true, ShmMB: 1024, ServicePort: 8188,
+				DataDirs: []string{"/root/ComfyUI/models", "/root/ComfyUI/input", "/root/ComfyUI/output", "/root/ComfyUI/user", "/root/ComfyUI/custom_nodes"}}),
+	}
 }
 
 // presetList builds the curated presets with availability (cached probes).

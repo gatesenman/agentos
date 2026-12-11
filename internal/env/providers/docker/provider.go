@@ -58,6 +58,12 @@ type Config struct {
 	Desktop        bool              `json:"desktop,omitempty"`
 	VirtualDesktop bool              `json:"virtual_desktop,omitempty"` // after linux-desktop stack: start Xvfb+x11vnc on demand
 	Shell          string            `json:"shell,omitempty"`           // default exec command, default /bin/sh -l
+	NativeCommand  bool              `json:"native_command,omitempty"`  // preserve the image entrypoint
+	Args           []string          `json:"args,omitempty"`
+	DataDirs       []string          `json:"data_dirs,omitempty"`    // anonymous, container-owned volumes
+	ServicePort    int               `json:"service_port,omitempty"` // random host port, loopback only
+	ServiceHTTPS   bool              `json:"service_https,omitempty"`
+	ShmMB          int64             `json:"shm_mb,omitempty"`
 
 	ContainerID string `json:"container_id,omitempty"`
 	VNCPort     int    `json:"vnc_port,omitempty"` // host port published for 5900 (desktop only)
@@ -77,6 +83,12 @@ const schema = `{
     "desktop":   {"type": "boolean", "title": "图形桌面", "default": false, "description": "使用带 XFCE 图形桌面（Xvfb + x11vnc）的镜像，通过 VNC 远程桌面访问（默认 Ubuntu 镜像 localhost/agentos-desktop:0.1.20；亦可设 image 为 localhost/agentos-debian-desktop:0.1.22，首次使用时自动构建）"},
     "virtual_desktop": {"x-advanced": true, "type": "boolean", "title": "按需虚拟桌面", "default": false, "description": "在普通（无桌面）镜像上安装 linux-desktop 技术栈后自动启用：打开桌面页签时启动 Xvfb + 窗口管理器 + x11vnc"},
     "shell":     {"x-advanced": true, "type": "string", "title": "默认终端命令", "default": "/bin/sh -l"},
+    "native_command": {"x-advanced": true, "type": "boolean", "title": "使用镜像启动命令", "default": false},
+    "args": {"x-advanced": true, "type": "array", "title": "镜像启动参数", "items": {"type": "string"}},
+    "data_dirs": {"x-advanced": true, "type": "array", "title": "独立数据卷目录", "items": {"type": "string"}},
+    "service_port": {"x-advanced": true, "type": "integer", "title": "应用端口（仅本机）", "description": "容器端口，自动选择本机端口。0 表示不映射", "minimum": 0, "maximum": 65535},
+    "service_https": {"x-advanced": true, "type": "boolean", "title": "应用使用 HTTPS", "default": false},
+    "shm_mb": {"x-advanced": true, "type": "integer", "title": "共享内存 (MB)", "minimum": 0},
     "container_id": {"type": "string", "title": "容器 ID", "readOnly": true},
     "vnc_port":  {"type": "integer", "title": "VNC 映射端口", "readOnly": true}
   }
@@ -95,7 +107,7 @@ func New() env.Provider { return provider{} }
 func (provider) ProvisionTimeout(rec *env.Record) time.Duration {
 	var c Config
 	_ = json.Unmarshal(rec.Config, &c)
-	if c.Desktop || c.Image == DesktopImage || c.Image == DesktopDebianImage ||
+	if c.Desktop || c.ServicePort > 0 || c.GPU || c.Image == DesktopImage || c.Image == DesktopDebianImage ||
 		strings.HasPrefix(c.Image, "localhost/agentos-desktop") ||
 		strings.HasPrefix(c.Image, "localhost/agentos-debian-desktop") {
 		return 45 * time.Minute
@@ -142,6 +154,12 @@ func (provider) Validate(raw json.RawMessage) error {
 }
 
 func (c Config) validate() error {
+	if c.ServicePort < 0 || c.ServicePort > 65535 || c.ShmMB < 0 || c.ShmMB > 1048576 {
+		return fmt.Errorf("docker: 应用端口或共享内存配置无效 / invalid service port or shared memory")
+	}
+	if len(c.Args) > 0 && !c.NativeCommand {
+		return fmt.Errorf("docker: 启动参数需要使用镜像启动命令 / args require the image command")
+	}
 	if c.CPUs < 0 || c.MemoryMB < 0 {
 		return errors.New("docker: cpus / memory_mb 不能为负数")
 	}
@@ -319,10 +337,15 @@ func (c Config) createBody(id string, cl *client) map[string]any {
 		ip := "127.0.0.1"
 		bindings["5900/tcp"] = []map[string]string{{"HostIp": ip, "HostPort": ""}}
 	}
+	if c.ServicePort > 0 {
+		key := strconv.Itoa(c.ServicePort) + "/tcp"
+		exposed[key] = struct{}{}
+		bindings[key] = []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}}
+	}
 	hc := map[string]any{
 		"Binds":         c.Volumes,
 		"PortBindings":  bindings,
-		"Init":          true,
+		"Init":          !c.NativeCommand,
 		"RestartPolicy": map[string]any{"Name": "unless-stopped"},
 	}
 	if c.CPUs > 0 {
@@ -334,6 +357,9 @@ func (c Config) createBody(id string, cl *client) map[string]any {
 	if c.GPU {
 		hc["DeviceRequests"] = []map[string]any{{"Driver": "", "Count": -1, "Capabilities": [][]string{{"gpu"}}}}
 	}
+	if c.ShmMB > 0 {
+		hc["ShmSize"] = c.ShmMB << 20
+	}
 	body := map[string]any{
 		"Image":        c.Image,
 		"Env":          envs,
@@ -343,7 +369,17 @@ func (c Config) createBody(id string, cl *client) map[string]any {
 		"Tty":          false,
 		"OpenStdin":    false,
 	}
-	if !c.Desktop {
+	if len(c.DataDirs) > 0 {
+		volumes := make(map[string]struct{}, len(c.DataDirs))
+		for _, dir := range c.DataDirs {
+			volumes[dir] = struct{}{}
+		}
+		body["Volumes"] = volumes
+	}
+	if len(c.Args) > 0 {
+		body["Cmd"] = c.Args
+	}
+	if !c.Desktop && !c.NativeCommand {
 		// Keep a plain image alive regardless of its default CMD; exits promptly on SIGTERM.
 		body["Entrypoint"] = []string{"/bin/sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"}
 		body["Cmd"] = []string{}
@@ -381,7 +417,7 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	}
 	c.ContainerID = created.Id
 	if err := cl.json(ctx, "POST", "/containers/"+created.Id+"/start", nil, nil, nil); err != nil {
-		cl.json(context.Background(), "DELETE", "/containers/"+created.Id, url.Values{"force": {"1"}}, nil, nil)
+		cl.json(context.Background(), "DELETE", "/containers/"+created.Id, url.Values{"force": {"1"}, "v": {"1"}}, nil, nil)
 		return fmt.Errorf("启动容器失败: %w", err)
 	}
 	if c.Desktop {

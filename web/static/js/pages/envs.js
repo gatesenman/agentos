@@ -77,7 +77,8 @@ export const envActions = {
     const provs = await providers().catch(() => []);
     const p = provs.find((x) => x.type === e.provider);
     let schema = p?.config_schema || {};
-    if (usesQEMU(e)) {
+    const fixedApp = e.provider === 'docker' && e.config?.container_id && (e.config?.native_command || e.config?.service_port);
+    if (usesQEMU(e) || fixedApp) {
       const editable = needsVMISO(e) ? new Set(['iso_path', 'iso_url']) : new Set();
       const properties = Object.fromEntries(Object.entries(schema.properties || {}).map(([key, prop]) =>
         [key, editable.has(key) ? prop : { ...prop, readOnly: true }]));
@@ -367,10 +368,16 @@ const TAB_RENDER = {
     const hypervISO = needsVMISO(e) && e.busy !== 'provisioning';
     const hv = e.provider === 'hyperv' && !hypervISO;
     const progress = hv && vmInstalling(e) ? vmProgressCard(e) : null;
+    const serviceURL = e.provider === 'docker' && e.status?.extra?.service_url;
+    const localBrowser = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     box.append(...[
       progress,
       hv && (e.config?.guest_user || e.config?.vm_name) ? vmAccessCard(e) : null,
       buildingDesk ? h('div', { class: 'alert info', 'data-banner': 'desktop-build' }, h('span', { class: 'spinner sm' }), h('div', { class: 'grow' }, t('envs.buildDesktop')), h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,
+      e.state === 'running' && /^https?:\/\/127\.0\.0\.1:\d+$/.test(serviceURL) ? h('div', { class: 'alert info' },
+        icon('link'), h('div', { class: 'grow' }, h('b', {}, t('envs.localApp')), h('div', { class: 'small selectable' }, serviceURL)),
+        localBrowser ? h('a', { class: 'btn accent sm', href: serviceURL, target: '_blank', rel: 'noopener noreferrer',
+          onclick: (event) => { if (window.agentosOpenExternal) { event.preventDefault(); window.agentosOpenExternal(serviceURL); } } }, t('envs.openApp')) : null) : null,
       hypervISO ? h('div', { class: 'alert warn', 'data-banner': 'hyperv-iso' }, icon('alert'), h('div', { class: 'grow' }, e.config?.notes || t('desk.hypervNeedsISO')),
         usesQEMU(e) ? h('button', { class: 'btn sm', disabled: !!e.busy, onclick: () => envActions.continueISO(e) }, t('vm.selectISO')) : null,
         h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,

@@ -87,25 +87,27 @@ func CapMacGuestHost() bool { return runtime.GOOS == "darwin" }
 
 // Config is Record.Config. Fields written back by Create are marked readOnly in schema.
 type Config struct {
-	GuestOS      string `json:"guest_os,omitempty"`   // ubuntu-24.04 | windows-11 | fedora-workstation | macos | custom
-	VMName       string `json:"vm_name,omitempty"`    // Hyper-V VM name (default agentos-<env name>)
-	VMID         string `json:"vm_id,omitempty"`      // Hyper-V VmId GUID (written by Create)
-	VHDPath      string `json:"vhd_path,omitempty"`   // written by Create
-	ISOPath      string `json:"iso_path,omitempty"`   // user-provided or downloaded
-	ISOURL       string `json:"iso_url,omitempty"`    // optional download URL
-	StoreRoot    string `json:"store_root,omitempty"` // default D:\AgentOS-VMs or %LOCALAPPDATA%\AgentOS\vms
-	CPUs         int    `json:"cpus,omitempty"`
-	MemoryMB     int    `json:"memory_mb,omitempty"`
-	DiskGB       int    `json:"disk_gb,omitempty"`
-	Generation   int    `json:"generation,omitempty"` // 2 recommended
-	SwitchName   string `json:"switch_name,omitempty"`
-	SecureBoot   string `json:"secure_boot,omitempty"`   // on | off | auto (auto: off for Linux, on for Windows)
-	EnableVNC    bool   `json:"enable_vnc,omitempty"`    // guest VNC for the desktop tab
-	VNCPort      int    `json:"vnc_port,omitempty"`      // guest VNC (default 5900, guest loopback via SSH tunnel)
-	RDPPort      int    `json:"rdp_port,omitempty"`      // guest RDP (default 3389)
-	GuestAddress string `json:"guest_address,omitempty"` // last known IP (written by Create)
-	NeedsISO     bool   `json:"needs_iso,omitempty"`     // true when the install ISO must be picked manually
-	Notes        string `json:"notes,omitempty"`         // next-step tip for UI (zh)
+	GuestOS       string `json:"guest_os,omitempty"` // ubuntu-24.04 | windows-11 | fedora-workstation | macos | custom
+	VMName        string `json:"vm_name,omitempty"`  // Hyper-V VM name (default agentos-<env name>)
+	VMID          string `json:"vm_id,omitempty"`    // Hyper-V VmId GUID (written by Create)
+	VHDPath       string `json:"vhd_path,omitempty"` // written by Create
+	ISOPath       string `json:"iso_path,omitempty"` // user-provided or downloaded
+	ISOURL        string `json:"iso_url,omitempty"`  // optional download URL
+	DiskImage     string `json:"disk_image,omitempty"`
+	DiskImagePath string `json:"disk_image_path,omitempty"`
+	StoreRoot     string `json:"store_root,omitempty"` // default D:\AgentOS-VMs or %LOCALAPPDATA%\AgentOS\vms
+	CPUs          int    `json:"cpus,omitempty"`
+	MemoryMB      int    `json:"memory_mb,omitempty"`
+	DiskGB        int    `json:"disk_gb,omitempty"`
+	Generation    int    `json:"generation,omitempty"` // 2 recommended
+	SwitchName    string `json:"switch_name,omitempty"`
+	SecureBoot    string `json:"secure_boot,omitempty"`   // on | off | auto (auto: off for Linux, on for Windows)
+	EnableVNC     bool   `json:"enable_vnc,omitempty"`    // guest VNC for the desktop tab
+	VNCPort       int    `json:"vnc_port,omitempty"`      // guest VNC (default 5900, guest loopback via SSH tunnel)
+	RDPPort       int    `json:"rdp_port,omitempty"`      // guest RDP (default 3389)
+	GuestAddress  string `json:"guest_address,omitempty"` // last known IP (written by Create)
+	NeedsISO      bool   `json:"needs_iso,omitempty"`     // true when the install ISO must be picked manually
+	Notes         string `json:"notes,omitempty"`         // next-step tip for UI (zh)
 
 	// 0.1.5 zero-touch install
 	Unattended     *bool  `json:"unattended,omitempty"`       // default true: answer file + guest setup
@@ -150,6 +152,9 @@ const (
 )
 
 func (c Config) unattended() bool {
+	if c.usesDiskImage() {
+		return false
+	}
 	if c.Unattended != nil {
 		return *c.Unattended
 	}
@@ -179,6 +184,8 @@ const schema = `{
     "disk_gb": {"type": "integer", "title": "磁盘 (GB)", "minimum": 20, "maximum": 500, "default": 80},
     "iso_path": {"type": "string", "title": "ISO 路径（高级）", "default": "", "description": "留空则应用内自动下载官方镜像（推荐）；仅当本机已有 ISO 时填写路径作为回退，不会跳转浏览器"},
     "iso_url": {"x-advanced": true, "type": "string", "title": "ISO 下载地址", "default": ""},
+    "disk_image": {"x-advanced": true, "type": "string", "title": "预装系统盘", "enum": ["", "ubuntu-24.04-desktop"], "default": "", "description": "选择 Ubuntu 官方预装盘会下载并校验磁盘，跳过 ISO 安装"},
+    "disk_image_path": {"type": "string", "title": "现有虚拟磁盘路径", "default": "", "description": "填写管理端的绝对路径。支持 VHDX，WSL QEMU 也支持 QCOW2。创建时从副本启动"},
     "store_root": {"x-advanced": true, "type": "string", "title": "虚拟机存储根目录", "default": "", "description": "默认优先 D:\\AgentOS-VMs，否则 %LOCALAPPDATA%\\AgentOS\\vms"},
     "switch_name": {"x-advanced": true, "type": "string", "title": "虚拟交换机", "default": "", "description": "留空自动选用 Default Switch / 第一个外部交换机"},
     "generation": {"x-advanced": true, "type": "integer", "title": "代数", "enum": [1, 2], "default": 2},
@@ -259,7 +266,7 @@ func (c *Config) applyDefaults() {
 	if c.Language == "" {
 		c.Language = "zh-CN"
 	}
-	if c.ISOURL == "" {
+	if c.ISOURL == "" && !c.usesDiskImage() {
 		switch c.GuestOS {
 		case GuestUbuntu2404:
 			c.ISOURL = UbuntuDesktopISOURL
@@ -277,7 +284,7 @@ func (c *Config) applyDefaults() {
 	if c.GuestOS == GuestFedora && strings.Contains(c.ISOURL, "/releases/42/Workstation/") {
 		c.ISOURL = FedoraWorkstationISOURL
 	}
-	if !c.EnableVNC && (c.GuestOS == GuestUbuntu2404 || c.GuestOS == GuestFedora || (c.GuestOS == GuestWindows11 && c.unattended())) {
+	if !c.usesDiskImage() && !c.EnableVNC && (c.GuestOS == GuestUbuntu2404 || c.GuestOS == GuestFedora || (c.GuestOS == GuestWindows11 && c.unattended())) {
 		c.EnableVNC = true // Ubuntu/Fedora: guest x11vnc on Xorg; Windows: TightVNC
 	}
 	if c.GuestUser == "" {
@@ -286,6 +293,9 @@ func (c *Config) applyDefaults() {
 }
 
 func (c Config) validate() error {
+	if err := c.validateDiskImage(); err != nil {
+		return err
+	}
 	if c.GuestOS == GuestMacOS {
 		return errors.New("hyperv: macOS 虚拟机需 Apple 主机（Apple Silicon / macOS 宿主）；当前 Windows 主机无法正版运行")
 	}
