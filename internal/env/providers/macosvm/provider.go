@@ -173,6 +173,9 @@ func (provider) CapabilitiesFor(rec *env.Record) []env.Capability {
 // ProvisionTimeout allows time for Apple IPSW download & installation when creating from IPSW.
 func (provider) ProvisionTimeout(*env.Record) time.Duration { return 2 * time.Hour }
 
+// Create can resume using its deterministic Tart VM name.
+func (provider) ResumeCreate(*env.Record) bool { return true }
+
 func parseConfig(raw json.RawMessage) (Config, error) {
 	var cfg Config
 	if len(bytes.TrimSpace(raw)) > 0 {
@@ -363,31 +366,13 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		env.SaveConfig(ctx, updated)
 	}
 
-	if cfg.Template != "" {
-		vms, err := listLocalVMs(ctx, cmd)
-		if err != nil {
-			return err
-		}
-		found := false
-		for _, v := range vms {
-			if v.Name == cfg.Template {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("未找到本地 macOS 模板 %q。请先运行 tart create --from-ipsw=latest %s 完成初始化后再克隆", cfg.Template, cfg.Template)
-		}
-		env.Logf(ctx, "info", "正在从本地模板 %s 克隆 macOS 虚拟机 %s（APFS CoW）...", cfg.Template, cfg.VMName)
-		if _, err := cmd(ctx, "clone", cfg.Template, cfg.VMName); err != nil {
-			return fmt.Errorf("克隆模板失败: %w", err)
-		}
-	} else {
-		env.Logf(ctx, "info", "正在使用 Apple 官方 IPSW（%s）创建 macOS 虚拟机 %s...", cfg.IPSWPath, cfg.VMName)
-		args := []string{"create", "--from-ipsw=" + cfg.IPSWPath, "--disk-size=" + strconv.Itoa(cfg.DiskGB), cfg.VMName}
-		if _, err := cmd(ctx, args...); err != nil {
-			return fmt.Errorf("通过 IPSW 创建 macOS 虚拟机失败: %w", err)
-		}
+	running, err := prepareTartVM(ctx, cmd, cfg)
+	if err != nil {
+		return err
+	}
+	if running {
+		env.Logf(ctx, "info", "复用已运行的 macOS 虚拟机 %s / reusing running VM", cfg.VMName)
+		return nil
 	}
 
 	env.Logf(ctx, "info", "配置虚拟机资源：%d CPU / %d MB 内存 / 分辨率 %s", cfg.CPUs, cfg.MemoryMB, cfg.Display)
@@ -406,6 +391,37 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	}
 	env.Logf(ctx, "info", "正在启动 macOS 桌面虚拟机 %s...", cfg.VMName)
 	return inst.Start(ctx)
+}
+
+// Tart moves a freshly installed VM into its permanent directory after
+// installation. Reuse that VM if configuration or startup was interrupted.
+func prepareTartVM(ctx context.Context, cmd cmdRunner, cfg Config) (running bool, err error) {
+	vms, err := listLocalVMs(ctx, cmd)
+	if err != nil {
+		return false, err
+	}
+	templateFound := false
+	for _, vm := range vms {
+		if vm.Name == cfg.VMName {
+			return vm.Running || strings.EqualFold(vm.State, "running"), nil
+		}
+		templateFound = templateFound || vm.Name == cfg.Template
+	}
+	if cfg.Template != "" {
+		if !templateFound {
+			return false, fmt.Errorf("未找到本地 macOS 模板 %q", cfg.Template)
+		}
+		env.Logf(ctx, "info", "正在从本地模板 %s 克隆 macOS 虚拟机 %s（APFS CoW）...", cfg.Template, cfg.VMName)
+		if _, err := cmd(ctx, "clone", cfg.Template, cfg.VMName); err != nil {
+			return false, fmt.Errorf("克隆模板失败: %w", err)
+		}
+		return false, nil
+	}
+	env.Logf(ctx, "info", "正在使用 Apple 官方 IPSW（%s）创建 macOS 虚拟机 %s...", cfg.IPSWPath, cfg.VMName)
+	if _, err := cmd(ctx, "create", "--from-ipsw="+cfg.IPSWPath, "--disk-size="+strconv.Itoa(cfg.DiskGB), cfg.VMName); err != nil {
+		return false, fmt.Errorf("通过 IPSW 创建 macOS 虚拟机失败: %w", err)
+	}
+	return false, nil
 }
 
 func (provider) Open(_ context.Context, rec *env.Record) (env.Env, error) {

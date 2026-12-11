@@ -10,7 +10,7 @@ import { schemaForm, placeholder } from './ui.js';
 import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill } from './env-common.js';
 import { logo, illustration } from './logos.js';
 
-const CAT_ORDER = ['desktop', 'mobile', 'agentos', 'vm', 'ssh', 'ai', 'container'];
+const CAT_ORDER = ['system', 'desktop', 'agent', 'mobile', 'ai', 'import', 'agentos', 'ssh', 'vm', 'container'];
 const isWin = /Win/i.test(navigator.userAgent) || navigator.platform === 'Win32';
 const presetName = (p) => (getLang() === 'en' && p.name_en) || p.name;
 const needsConfig = (p) => (p?.provider === 'ssh' && p.config?.host === '')
@@ -32,7 +32,9 @@ function pickDefaultPreset(list, prePreset) {
     const hit = list.find((p) => p.id === prePreset && p.available);
     if (hit) return hit;
   }
-  const preferred = ['docker-webtop', 'docker-desktop', 'docker-debian-desktop', 'hyperv-ubuntu-preinstalled', 'hyperv-ubuntu-2404'];
+  const system = list.find((p) => p.category === 'system' && p.available);
+  if (system) return system;
+  const preferred = ['docker-webtop', 'docker-desktop', 'docker-debian-desktop'];
   for (const id of preferred) {
     const hit = list.find((p) => p.id === id && p.available && !isAdvancedPreset(p));
     if (hit) return hit;
@@ -133,7 +135,8 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   let busy = false;
   function quickAction() {
     const configure = needsConfig(preset);
-    return { text: t(busy ? 'wiz.creating' : configure ? 'wiz.next' : 'wiz.create'), accent: true,
+    const action = configure ? 'wiz.next' : preset?.category === 'system' ? 'wiz.installSystem' : 'wiz.create';
+    return { text: t(busy ? 'wiz.creating' : action), accent: true,
       icon: busy ? null : configure ? 'right' : 'plus', id: 'quick-create', disabled: !preset || busy,
       onClick: async () => { await quickCreate(); return false; } };
   }
@@ -292,12 +295,14 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
       last = e;
       const provisioning = e.busy === 'provisioning' || e.state === 'creating';
       const failed = e.state === 'error';
-      const ready = !failed && !provisioning;
+      const waitingForISO = e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true');
+      const ready = !failed && !provisioning && !waitingForISO;
       result.replaceChildren(
         ...(ready ? [illustration('done')] : []),
-        h('h3', {}, t(failed ? 'wiz.doneFailed' : provisioning ? 'wiz.creating' : 'wiz.doneTitle')),
-        h('p', {}, failed ? (e.error || e.status?.message || t('wiz.doneFailedHint'))
-          : provisioning ? t('wiz.doneProvisioning') : t('wiz.doneMsg', { name: created.name })));
+        h('h3', {}, t(provisioning ? 'wiz.creating' : ready ? 'wiz.doneTitle' : 'wiz.doneFailed')),
+        h('p', {}, provisioning ? t('wiz.doneProvisioning')
+          : waitingForISO ? (e.config?.notes || t('desk.hypervNeedsISO'))
+          : failed ? (e.error || e.status?.message || t('wiz.doneFailedHint')) : t('wiz.doneMsg', { name: created.name })));
       status.replaceChildren(envStatePill(e));
       d.setButtons([
         { text: t('wiz.doneAnother'), id: 'another', onClick: () => { d.close(e); setTimeout(() => openEnvWizard()); return false; } },

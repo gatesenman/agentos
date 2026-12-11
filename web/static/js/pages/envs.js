@@ -18,6 +18,16 @@ const enc = encodeURIComponent;
 const isBuiltin = (e) => e?.labels?.builtin === 'true' || e?.labels?.builtin === true;
 const canLifecycle = (e) => hasCap(e, 'lifecycle') && !e.legacy && !isBuiltin(e);
 const needsVMISO = (e) => e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true');
+const canContinueISO = (e) => usesQEMU(e) || !e.config?.vm_id;
+const canRetryISODownload = (e) => canContinueISO(e) && !e.config?.iso_path &&
+  (!!e.config?.iso_url || ['ubuntu-24.04', 'windows-11', 'fedora-workstation'].includes(e.config?.guest_os));
+
+function isoActions(e) {
+  if (!canContinueISO(e)) return null;
+  return h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+    canRetryISODownload(e) ? h('button', { class: 'btn accent sm', disabled: !!e.busy, onclick: () => envActions.start(e) }, t('vm.retryDownload')) : null,
+    h('button', { class: 'btn sm', disabled: !!e.busy, onclick: () => envActions.continueISO(e) }, t('vm.selectISO')));
+}
 
 function desktopMode(e) {
   if (needsVMISO(e) && e.busy !== 'provisioning') return 'needs-iso';
@@ -382,7 +392,7 @@ const TAB_RENDER = {
         localBrowser ? h('a', { class: 'btn accent sm', href: serviceURL, target: '_blank', rel: 'noopener noreferrer',
           onclick: (event) => { if (window.agentosOpenExternal) { event.preventDefault(); window.agentosOpenExternal(serviceURL); } } }, t('envs.openApp')) : null) : null,
       hypervISO ? h('div', { class: 'alert warn', 'data-banner': 'hyperv-iso' }, icon('alert'), h('div', { class: 'grow' }, e.config?.notes || t('desk.hypervNeedsISO')),
-        usesQEMU(e) ? h('button', { class: 'btn sm', disabled: !!e.busy, onclick: () => envActions.continueISO(e) }, t('vm.selectISO')) : null,
+        isoActions(e),
         h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,
       e.state === 'error' || e.status?.message ? h('div', { class: 'alert ' + (e.state === 'error' ? 'err' : 'info') }, icon(e.state === 'error' ? 'alert' : 'info'), h('div', { class: 'grow selectable' }, e.status?.message || e.error || t('envstate.error'))) : null,
       hasCap(e, 'install-agentos') && !e.node_id && !vmInstalling(e) && e.provider !== 'hyperv' ? h('div', { class: 'alert info' }, icon('install'), h('div', { class: 'grow' }, h('b', {}, t('envs.installTitle')), h('div', { class: 'small' }, t('envs.installHint'))),
@@ -444,8 +454,8 @@ const TAB_RENDER = {
     if (MOCK) { box.replaceChildren(h('div', { class: 'console' }, h('div', { class: 'stage' }, h('div', { class: 'mockscreen' }, placeholder('desktop', t('desk.mock'), t('desk.mockHint')))))); return; }
     const mode = desktopMode(e);
     if (mode === 'needs-iso') {
-      const action = usesQEMU(e) ? h('button', { class: 'btn accent', disabled: !!e.busy, onclick: () => envActions.continueISO(e) }, t('vm.selectISO')) : null;
-      box.replaceChildren(placeholder('desktop', t('desk.hypervNeedsISO'), e.config?.notes || '', action)); return;
+      const title = canRetryISODownload(e) ? 'vm.downloadPaused' : 'desk.hypervNeedsISO';
+      box.replaceChildren(placeholder('desktop', t(title), e.config?.notes || '', isoActions(e))); return;
     }
     if (mode === 'installing') {
       const pv = vmPreview(e, { width: 1280, every: 3000, cls: 'big' });

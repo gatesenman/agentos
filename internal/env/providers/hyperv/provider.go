@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -232,6 +233,12 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		}
 		c.NeedsISO, c.Notes = needsISO, note
 		isoPath = path
+		if needsISO && c.ISOURL != "" && c.VMID == "" {
+			// Don't provision an empty VM on download failure. Retrying can
+			// finish the cached download before the installer is attached.
+			save(map[string]any{"needs_iso": true, "notes": note})
+			return errors.New(note)
+		}
 	}
 	if isoPath != "" {
 		c.ISOPath = isoPath
@@ -370,7 +377,7 @@ func installBanner(c Config) string {
 	case GuestWindows11:
 		return "正在无人值守安装 Windows 11（通常 15–30 分钟，期间会自动重启数次）… / unattended Windows setup running"
 	case GuestFedora:
-		return "正在无人值守安装 Fedora Workstation（需联网下载软件包，通常 15–40 分钟）… / kickstart install running"
+		return "正在无人值守安装 Fedora Xfce（需联网下载软件包）… / kickstart install running"
 	default:
 		return "正在无人值守安装 Ubuntu 24.04 桌面（通常 10–25 分钟，含中文语言包与远程桌面组件）… / autoinstall running"
 	}
@@ -382,7 +389,7 @@ func readyNote(c Config, addr string) string {
 	case GuestWindows11:
 		return "Windows 11 已就绪（" + acct + "，已自动登录）。推荐「远程桌面」打开（动态分辨率、剪贴板、声音），也可用桌面页签或终端（PowerShell over SSH）。IP " + addr
 	case GuestFedora:
-		return "Fedora Workstation 已就绪（" + acct + "，已自动登录 GNOME/Xorg）。桌面页签可直接操作（经 SSH 隧道 x11vnc）；终端/文件开箱即用。IP " + addr
+		return "Fedora 已就绪（" + acct + "，配置为自动登录 Xfce）。从桌面页签、终端或文件页访问。IP " + addr
 	default:
 		return "Ubuntu 桌面已就绪（" + acct + "，已自动登录）。桌面页签可直接操作；也可「在 Hyper-V 窗口中打开」。IP " + addr
 	}

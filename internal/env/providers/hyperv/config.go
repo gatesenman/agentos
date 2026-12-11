@@ -32,10 +32,8 @@ const (
 	UbuntuDesktopISOURL    = "https://releases.ubuntu.com/24.04.5.1/ubuntu-24.04.5.1-desktop-amd64.iso"
 	UbuntuDesktopISOName   = "ubuntu-24.04.5.1-desktop-amd64.iso"
 	UbuntuDesktopISOSHA256 = "4da4a0c9035da8e68a59a838674f403f0a54472c78a83b4fb7f78d03588f85a7"
-	// Fedora 44 Everything netinst + kickstart (OEMDRV) installs full
-	// Workstation GNOME (@^workstation-product-environment). Live ISO cannot
-	// be kickstarted; netinst still yields the same polished desktop out of box,
-	// with AgentOS forcing Xorg + x11vnc for the embedded desktop tab.
+	// Fedora 44 Everything netinst installs the official Xfce package group
+	// via kickstart (OEMDRV). Xfce provides the X11 session used by x11vnc.
 	FedoraRelease            = 44
 	FedoraWorkstationISOURL  = "https://download.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/iso/Fedora-Everything-netinst-x86_64-44-1.7.iso"
 	FedoraWorkstationISOName = "Fedora-Everything-netinst-x86_64-44-1.7.iso"
@@ -191,7 +189,7 @@ const schema = `{
     "switch_name": {"x-advanced": true, "type": "string", "title": "虚拟交换机", "default": "", "description": "留空自动选用 Default Switch / 第一个外部交换机"},
     "generation": {"x-advanced": true, "type": "integer", "title": "代数", "enum": [1, 2], "default": 2},
     "secure_boot": {"x-advanced": true, "type": "string", "title": "安全启动", "enum": ["auto", "on", "off"], "default": "auto", "description": "Linux 预设默认关闭；Windows 默认开启，Windows 11 同时启用虚拟 TPM"},
-    "enable_vnc": {"x-advanced": true, "type": "boolean", "title": "期望客户机 VNC", "default": true, "description": "Ubuntu / Fedora / Windows 自动安装 VNC（仅客户机本地监听，经 SSH 隧道接入桌面页签；Fedora 强制 GNOME on Xorg）"},
+    "enable_vnc": {"x-advanced": true, "type": "boolean", "title": "期望客户机 VNC", "default": true, "description": "Ubuntu / Fedora / Windows 自动安装 VNC（仅客户机本地监听，经 SSH 隧道接入桌面页签）"},
     "vnc_port": {"x-advanced": true, "type": "integer", "title": "客户机 VNC 端口", "default": 5900},
     "rdp_port": {"x-advanced": true, "type": "integer", "title": "客户机 RDP 端口", "default": 3389},
     "unattended": {"x-advanced": true, "type": "boolean", "title": "全自动安装", "default": true, "description": "自动应答安装系统、创建账户、配置 SSH 与远程桌面；关闭则只创建空虚拟机并挂载 ISO"},

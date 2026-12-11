@@ -187,8 +187,11 @@ func (provider) createQEMUWSL(ctx context.Context, rec *env.Record, c *Config, s
 		c.ISOPath = isoPath
 	}
 	if needsISO {
-		env.Logf(ctx, "warn", "%s", note)
 		save(map[string]any{"needs_iso": true, "notes": note, "phase": ""})
+		if c.ISOURL != "" {
+			return errors.New(note)
+		}
+		env.Logf(ctx, "warn", "%s", note)
 		return nil
 	}
 	save(map[string]any{"needs_iso": false})

@@ -126,9 +126,28 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 			t.Fatalf("tool-bundled preset %s must be removed from env-presets (use tool-presets)", id)
 		}
 	}
-	for _, id := range []string{"docker-webtop", "docker-webtop-debian", "docker-webtop-alpine", "docker-webtop-fedora", "hyperv-ubuntu-preinstalled", "hyperv-import-disk", "hyperv-windows11-import-disk", "hyperv-windows10-import-disk"} {
+	for _, id := range []string{"docker-webtop", "docker-webtop-debian", "docker-webtop-alpine", "docker-webtop-fedora"} {
 		if byID[id].Category != "desktop" {
 			t.Fatalf("missing desktop image preset %s: %+v", id, byID[id])
+		}
+	}
+	for _, id := range []string{"hyperv-ubuntu-preinstalled", "hyperv-ubuntu-2404", "hyperv-fedora", "hyperv-windows11", "macos-vm-ipsw"} {
+		p := byID[id]
+		if p.Category != "system" || p.Config["disk_image_path"] != nil || p.Config["iso_path"] != nil ||
+			p.Config["template"] != nil || (id == "macos-vm-ipsw" && p.Config["ipsw_path"] != "latest") {
+			t.Fatalf("automatic system preset requires manual input: %s %+v", id, p)
+		}
+	}
+	for _, id := range []string{"hyperv-import-disk", "hyperv-windows11-import-disk", "hyperv-windows10-import-disk", "macos-vm-template"} {
+		if byID[id].Category != "import" {
+			t.Fatalf("missing import preset %s: %+v", id, byID[id])
+		}
+	}
+	for _, id := range []string{"docker-agent-zero", "docker-flowise"} {
+		p := byID[id]
+		if p.Category != "agent" || p.Config["native_command"] != true || p.Config["service_port"] == nil ||
+			p.Config["data_dirs"] == nil || p.Config["volumes"] != nil {
+			t.Fatalf("agent workspace preset does not launch with independent data: %s %+v", id, p)
 		}
 	}
 	if cfg := byID["hyperv-windows11-import-disk"].Config; cfg["guest_os"] != "windows-11" || cfg["disk_image_path"] != "" {

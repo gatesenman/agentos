@@ -112,7 +112,7 @@ func TestWindowsAndFedoraSeedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	ks := string(ff[0].Data)
-	for _, want := range []string{"--proxy=http://proxy:3128", "user --name=agent", "sshkey --username=agent", "/var/lib/agentos/installed", "reboot", "xconfig --startxonboot", "set-default graphical.target", "WaylandEnable=false", "Session=gnome-xorg", "x11vnc", "agentos-vnc", "-localhost -rfbport 5900"} {
+	for _, want := range []string{"--proxy=http://proxy:3128", "user --name=agent", "sshkey --username=agent", "/var/lib/agentos/installed", "reboot", "xconfig --startxonboot", "set-default graphical.target", "@^xfce-desktop-environment", "/etc/lightdm/lightdm.conf.d/90-agentos.conf", "autologin-session=xfce", "autologin-user=agent", "x11vnc", "agentos-vnc", "-localhost -rfbport 5900"} {
 		if !strings.Contains(ks, want) {
 			t.Fatalf("ks lacks %q", want)
 		}

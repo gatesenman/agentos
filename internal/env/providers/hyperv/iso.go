@@ -16,6 +16,9 @@ import (
 	"github.com/agentos/agentos/internal/env"
 )
 
+// Downloads share the ISO cache and its resumable partial files.
+var isoDownloadSlot = make(chan struct{}, 1)
+
 // resolveISO returns a local install ISO. With iso_path empty it downloads the
 // official image into <store>/iso (resumable, SHA-256 verified when the
 // checksum is published) and reuses it for later VMs.
@@ -29,6 +32,17 @@ func resolveISO(ctx context.Context, c *Config) (path string, needsManual bool, 
 	if c.ISOURL == "" {
 		return "", true, "自定义客户机需提供 iso_path", nil
 	}
+	select {
+	case isoDownloadSlot <- struct{}{}:
+	default:
+		env.Logf(ctx, "info", "等待另一台虚拟机完成镜像下载 / waiting for another VM's image download")
+		select {
+		case isoDownloadSlot <- struct{}{}:
+		case <-ctx.Done():
+			return "", true, ctx.Err().Error(), nil
+		}
+	}
+	defer func() { <-isoDownloadSlot }()
 	name := isoNameFromURL(c.ISOURL)
 	if name == "" || name == "." || name == "/" {
 		name = c.GuestOS + ".iso"
@@ -54,7 +68,7 @@ func resolveISO(ctx context.Context, c *Config) (path string, needsManual bool, 
 	}
 	if err := verifyCached(ctx, dest, sum); err != nil {
 		os.Remove(dest)
-		return "", false, "", fmt.Errorf("hyperv: ISO 校验失败（已删除，请重试）: %w", err)
+		return "", true, fmt.Sprintf("ISO 校验未完成，请重试自动下载 / ISO verification did not complete, retry the download: %v", err), nil
 	}
 	return dest, false, "", nil
 }

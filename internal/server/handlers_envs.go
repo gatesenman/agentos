@@ -447,10 +447,12 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 					delete(newMap, key)
 				}
 			}
-			if string(prior["backend"]) == `"qemu-wsl"` {
-				// The launch script and disk have already been generated. Only
-				// update the pending install media before provisioning resumes.
-				if string(prior["needs_iso"]) == "true" {
+			qemu := string(prior["backend"]) == `"qemu-wsl"`
+			pendingMedia := string(prior["needs_iso"]) == "true"
+			if qemu || (pendingMedia && len(prior["vm_id"]) == 0) {
+				// Preserve the provisioning settings when the user supplies
+				// install media through a partial config request.
+				if pendingMedia {
 					for _, key := range []string{"iso_path", "iso_url"} {
 						if value, ok := newMap[key]; ok {
 							prior[key] = value
@@ -597,16 +599,17 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 	}
 	row = current
 	if start {
-		retryCreate := row.Provider == android.AVDType && row.State == env.StateError
+		retryCreate := row.State == env.StateError && (row.Provider == android.AVDType || row.Provider == macosvm.Type)
 		var pending struct {
 			Backend       string `json:"backend"`
+			VMID          string `json:"vm_id"`
 			NeedsISO      bool   `json:"needs_iso"`
 			DiskImage     string `json:"disk_image"`
 			DiskImagePath string `json:"disk_image_path"`
 			Phase         string `json:"phase"`
 		}
 		if retryCreate || (row.Provider == hyperv.Type && json.Unmarshal(row.Config, &pending) == nil &&
-			((pending.Backend == hyperv.BackendQEMUWSL && pending.NeedsISO) ||
+			((pending.NeedsISO && (pending.Backend == hyperv.BackendQEMUWSL || pending.VMID == "")) ||
 				((pending.DiskImage != "" || pending.DiskImagePath != "") && pending.Phase != hyperv.PhaseReady))) {
 			provider, _ := env.Get(row.Provider)
 			rec, err := m.full(row)

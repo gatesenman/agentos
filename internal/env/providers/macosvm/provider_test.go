@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -126,6 +127,35 @@ echo '[{"Source":"local","Name":"macos-desktop-base","State":"stopped","Disk":"6
 	d = Detect()
 	if !d.Available || d.TartPath != fakeTart {
 		t.Fatalf("supported host detect = %+v", d)
+	}
+}
+
+func TestPrepareTartVMWithOfficialImage(t *testing.T) {
+	cfg := Config{VMName: "agentos-macos-e1", IPSWPath: "latest", DiskGB: 60}
+	for _, tc := range []struct {
+		vmList  string
+		running bool
+	}{
+		{`[]`, false},
+		{`[{"Name":"agentos-macos-e1","State":"stopped"}]`, false},
+		{`[{"Name":"agentos-macos-e1","State":"running"}]`, true},
+	} {
+		created := false
+		cmd := func(_ context.Context, args ...string) ([]byte, error) {
+			if args[0] == "list" {
+				return []byte(tc.vmList), nil
+			}
+			want := []string{"create", "--from-ipsw=latest", "--disk-size=60", cfg.VMName}
+			if !slices.Equal(args, want) {
+				t.Fatalf("unexpected command: %v", args)
+			}
+			created = true
+			return nil, nil
+		}
+		running, err := prepareTartVM(context.Background(), cmd, cfg)
+		if err != nil || running != tc.running || created != (tc.vmList == "[]") {
+			t.Fatalf("list=%s: created=%t running=%t error=%v", tc.vmList, created, running, err)
+		}
 	}
 }
 

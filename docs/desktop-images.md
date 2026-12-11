@@ -1,18 +1,26 @@
 # 图形系统镜像目录
 
-AgentOS 的「桌面镜像」用于启动后能操作完整图形界面的环境。首次开机可能需要创建来宾账号。桌面容器从概览页打开应用，虚拟机从桌面页签或宿主控制台打开。桌面容器和虚拟机都可以为各 Bot 分配独立的数据。
+新建向导的「自动安装系统」提供 Ubuntu、Fedora、Windows 11 和 macOS。选系统后点「安装系统」，AgentOS 获取镜像并创建虚拟机。下载中断可在环境概览重试，同一条记录会复用后端镜像缓存。Linux 桌面容器仍可从「桌面镜像」创建，在概览打开应用。已安装的磁盘和 Mac 模板在「导入自己的系统盘或模板」中选择。
 
 ## 电脑
 
 | 系统与版本 | 图形镜像来源 | 在 AgentOS 中使用 |
 | --- | --- | --- |
 | Ubuntu 24.04 LTS Desktop | Canonical 的预装 x86-64 VHDX，包含 GNOME 和首次开机向导。 [官方镜像](https://partner-images.canonical.com/hyper-v/desktop/noble/current/) | 使用「Ubuntu 24.04 桌面 · 预装系统盘」，自动下载校验。Hyper-V 或 Windows 的 WSL/QEMU 从独立副本开机。 |
+| Ubuntu 24.04 LTS／Fedora 44 | Canonical 官方桌面 ISO 或 Fedora 官方安装介质和软件包。 [Ubuntu](https://releases.ubuntu.com/noble/) · [Fedora Xfce](https://fedoraproject.org/spins/xfce/) | 在「自动安装系统」选择 Ubuntu GNOME 或 Fedora Xfce 桌面。宿主使用 Hyper-V 或 Windows 的 WSL/QEMU。 |
 | Ubuntu 26.04 LTS Desktop | Canonical 的预装 x86-64-v3 VHDX，需兼容的宿主和来宾 CPU 配置。 [官方镜像](https://partner-images.canonical.com/hyper-v/desktop/resolute/current/) | 下载解压后可尝试用通用磁盘导入，选择第二代固件。该版本尚无专用下载预设。 |
 | Ubuntu、Debian、Alpine、Fedora | LinuxServer Webtop 提供 `ubuntu-xfce`、`debian-xfce`、`alpine-xfce` 和 `fedora-kde`。 [镜像标签与架构](https://docs.linuxserver.io/images/docker-webtop/#version-tags) | 在「桌面镜像」选对应 Webtop 预设，在 Docker 宿主的浏览器打开。分发标签随上游更新，需要固定版本时记录镜像摘要。 |
 | Linux Mint 22 系列 | OSBoxes 提供第三方 Cinnamon 或 XFCE 预装磁盘，按版本提供 VDI 或 VMDK。 [下载页](https://www.osboxes.org/linux-mint/) | 需先转换成独立 VHDX 或 QCOW2。使用通用导入前，确认源盘的固件代数和转换后的启动兼容性。 |
-| Windows 11 24H2／25H2／26H2 | 本地用授权的 Windows 安装源装好桌面后，以 Sysprep 制作独立 VHDX 母盘。Azure 也提供符合订阅条件的预装桌面镜像。 [Sysprep](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep--generalize--a-windows-installation?view=windows-11) · [Azure 客户端镜像](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/client-images) · [Azure 版本公告](https://learn.microsoft.com/en-us/azure/virtual-desktop/whats-new) | 使用「Windows 11 桌面 · 导入系统盘」选择已有母盘。启动克隆前确认磁盘能脱离原 VM 的 TPM 和加密状态。也可连接已有的云桌面。 |
+| Windows 11 | Microsoft 官方 Windows 11 25H2 企业评估版，使用期限 90 天。 [Microsoft Evaluation Center](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise) | 选择「本地虚拟机 · Windows 11 桌面」自动下载和安装。已有授权的桌面母盘可继续使用「Windows 11 桌面 · 导入系统盘」。 |
 | Windows 10 22H2 | 旧应用兼容测试可使用自备的已安装系统盘。普通 Windows 10 已结束常规支持。 [Microsoft 生命周期](https://www.microsoft.com/en-us/windows/end-of-support) | 使用「Windows 10 桌面 · 导入系统盘」。UEFI 源盘选第二代，旧 BIOS 源盘选第一代。 |
-| macOS Sonoma 14／Sequoia 15／Tahoe 26 | 在兼容的 Apple Silicon Mac 上，通过 Tart 和 Virtualization.framework 使用 Apple 官方恢复 IPSW 安装桌面。可用版本取决于宿主与镜像。 [Apple 虚拟化文档](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine) · [Tart 文档](https://tart.run/) | 使用「macOS 桌面 · 本地模板克隆」从已完成设置的模板创建，或选「本地虚拟机 · macOS（Apple 官方 IPSW）」安装。也可连接已开启远程登录和屏幕共享的 Mac。 |
+| macOS | Tart 通过 Apple Virtualization.framework 获取宿主兼容的最新官方恢复 IPSW。 [Apple 虚拟化文档](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine) · [Tart 文档](https://tart.run/) | 在支持虚拟化并装有 Tart 的 Apple Silicon Mac 上，选「macOS 桌面 · Apple 官方镜像」。从桌面页完成首次系统设置。指定版本可在自定义配置中填本机 IPSW，也可克隆本地模板。 |
+
+## 智能体工作环境
+
+- **Agent Zero** 自带 XFCE 桌面、浏览器和文件工作区。创建后在概览打开应用，按向导连接模型。 [官方安装文档](https://github.com/agent0ai/agent-zero/blob/main/docs/setup/installation.md)
+- **Flowise** 提供可视化智能体和模型工作流。创建后在概览打开应用，创建管理员账号并连接模型。 [官方部署文档](https://docs.flowiseai.com/configuration/deployment)
+
+两个预设都在 Docker 宿主的本地浏览器打开，每次创建使用独立数据卷。已有环境可在「模板」页安装 Claude Code、Codex CLI、Gemini CLI、Aider、Browser Use 和 OpenHands。
 
 ## 手机和平板
 

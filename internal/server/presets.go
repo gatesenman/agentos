@@ -34,7 +34,7 @@ import (
 type EnvPreset struct {
 	ID            string            `json:"id"`
 	Provider      string            `json:"provider"`
-	Category      string            `json:"category"` // desktop | mobile | agentos | container | ai | ssh | vm
+	Category      string            `json:"category"` // system | desktop | import | agent | mobile | agentos | container | ai | ssh | vm
 	Name          string            `json:"name"`
 	NameEn        string            `json:"name_en"`
 	Description   string            `json:"description"`
@@ -189,52 +189,52 @@ func (s *Server) presetDefs() []EnvPreset {
 			Description: "按地址和账户连接已有 Windows、Linux 或 Mac，使用终端、SFTP 和 SSH 隧道内的 VNC 桌面。无需在远程电脑安装 AgentOS。", DescriptionEn: "Connect an existing Windows, Linux or Mac by address and account. Use terminal, SFTP, or VNC over SSH. No AgentOS installation on the remote computer required.",
 			BaseName: "远程 SSH 电脑", Config: rawJSON(map[string]any{"host": "", "port": 22, "user": "", "host_key_policy": "tofu"}),
 			Tags: []string{"Windows", "Linux", "macOS"}},
-		{ID: "hyperv-ubuntu-preinstalled", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+		{ID: "hyperv-ubuntu-preinstalled", Provider: hyperv.Type, Category: "system", Icon: "desktop",
 			Name: "Ubuntu 24.04 桌面 · 预装系统盘", NameEn: "Ubuntu 24.04 Desktop · Preinstalled",
-			Description:   "下载并校验 Canonical 官方桌面系统盘，然后从副本开机。首次开机完成 Ubuntu 欢迎向导。4 vCPU / 8 GB。",
-			DescriptionEn: "Download and verify Canonical's desktop disk, then boot a copy. Complete Ubuntu setup on first boot. 4 vCPU / 8 GB.",
+			Description:   "自动下载并校验 Canonical 官方 GNOME 桌面系统盘（约 4.3 GiB），从独立副本开机。首次开机完成 Ubuntu 账号设置。",
+			DescriptionEn: "Automatically download and verify Canonical's GNOME desktop disk (about 4.3 GiB) and boot a separate copy. Complete Ubuntu account setup on first boot.",
 			BaseName:      "Ubuntu 预装桌面", Config: rawJSON(map[string]any{
 				"guest_os": "ubuntu-24.04", "disk_image": hyperv.UbuntuDesktopDisk, "cpus": 4, "memory_mb": 8192,
 			}), Tags: []string{"桌面", "预装", "Ubuntu"}},
-		{ID: "hyperv-import-disk", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+		{ID: "hyperv-import-disk", Provider: hyperv.Type, Category: "import", Icon: "desktop",
 			Name: "从虚拟磁盘创建", NameEn: "Create from a virtual disk",
 			Description:   "复制并启动已安装系统的 VHDX，WSL QEMU 也可导入独立 QCOW2。保留源磁盘。",
 			DescriptionEn: "Copy and boot a preinstalled VHDX or, with WSL QEMU, a standalone QCOW2. The source disk is kept.",
 			BaseName:      "预装虚拟机", Config: rawJSON(map[string]any{
 				"guest_os": "custom", "disk_image_path": "", "cpus": 4, "memory_mb": 8192,
 			}), Tags: []string{"系统盘", "VHDX", "QCOW2"}},
-		{ID: "hyperv-windows11-import-disk", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+		{ID: "hyperv-windows11-import-disk", Provider: hyperv.Type, Category: "import", Icon: "desktop",
 			Name: "Windows 11 桌面 · 导入系统盘", NameEn: "Windows 11 Desktop · Import disk",
 			Description:   "从你已有的 Windows 11 桌面系统盘副本启动。Hyper-V 使用 VHDX，WSL QEMU 也支持独立 QCOW2。",
 			DescriptionEn: "Boot a copy of your existing Windows 11 desktop disk. Use VHDX with Hyper-V or VHDX or standalone QCOW2 with WSL QEMU.",
 			BaseName:      "Windows 11 预装桌面", Config: rawJSON(map[string]any{
 				"guest_os": "windows-11", "disk_image_path": "", "cpus": 4, "memory_mb": 8192, "generation": 2,
 			}), Tags: []string{"Windows", "VHDX", "QCOW2"}},
-		{ID: "hyperv-windows10-import-disk", Provider: hyperv.Type, Category: "desktop", Icon: "desktop",
+		{ID: "hyperv-windows10-import-disk", Provider: hyperv.Type, Category: "import", Icon: "desktop",
 			Name: "Windows 10 桌面 · 导入系统盘", NameEn: "Windows 10 Desktop · Import disk",
 			Description:   "从已有 Windows 10 桌面系统盘启动。使用与源盘相同的固件类型，可导入 UEFI 或传统 BIOS 系统盘。",
 			DescriptionEn: "Boot an existing Windows 10 desktop disk. Match the firmware to the source disk: UEFI or legacy BIOS.",
 			BaseName:      "Windows 10 预装桌面", Config: rawJSON(map[string]any{
 				"guest_os": hyperv.GuestWindows10, "disk_image_path": "", "cpus": 4, "memory_mb": 4096, "generation": 2,
 			}), Tags: []string{"Windows", "VHDX", "QCOW2"}},
-		{ID: "hyperv-ubuntu-2404", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
+		{ID: "hyperv-ubuntu-2404", Provider: hyperv.Type, Category: "system", Icon: "desktop",
 			Name: "本地虚拟机 · Ubuntu 24.04 桌面", NameEn: "Local VM · Ubuntu 24.04 Desktop",
-			Description: "全自动安装（零操作）：应用内在线下载 Ubuntu 24.04.5 LTS 桌面官方镜像，无人值守安装中文 GNOME 桌面并自动登录；内嵌桌面（VNC）、终端、文件开箱即用。8 vCPU / 16 GB / 80 GB。", DescriptionEn: "Zero-touch in-app download of Ubuntu 24.04 Desktop, unattended Chinese GNOME, embedded VNC desktop + terminal/files. 8 vCPU / 16 GB / 80 GB.",
+			Description: "自动下载 Canonical 官方镜像（约 6 GB），无人值守安装 Ubuntu 24.04 LTS GNOME 桌面。", DescriptionEn: "Automatically download Canonical's official image (about 6 GB) and install Ubuntu 24.04 LTS with the GNOME desktop.",
 			BaseName: "Ubuntu 本地虚拟机", Config: rawJSON(map[string]any{
 				"guest_os": "ubuntu-24.04", "cpus": 8, "memory_mb": 16384, "disk_gb": 80,
 				"generation": 2, "secure_boot": "off", "enable_vnc": true, "language": "zh-CN",
 				"iso_url": hyperv.UbuntuDesktopISOURL,
 			}), Tags: []string{"推荐", "桌面", "全自动安装", "在线下载"},
 			Note: "这是完整本地虚拟机（非 Docker 容器）。首次约下载 6 GB 官方镜像（应用内断点续传，缓存后复用），安装约 10–25 分钟，全程无需跳转浏览器；账户密码在概览页显示。需启用 Hyper-V，或以 WSL QEMU 回退。"},
-		{ID: "hyperv-windows11", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
+		{ID: "hyperv-windows11", Provider: hyperv.Type, Category: "system", Icon: "desktop",
 			Name: "本地虚拟机 · Windows 11 桌面", NameEn: "Local VM · Windows 11 Desktop",
-			Description: "全自动安装（零操作）：应用内在线下载微软官方 Windows 11 企业版评估版（简体中文，90 天），无人值守安装、本地管理员自动登录，开启远程桌面、SSH（PowerShell）与内嵌桌面。8 vCPU / 16 GB / 100 GB，含虚拟 TPM。", DescriptionEn: "Zero-touch in-app download of Windows 11 Enterprise Evaluation (zh-CN), unattended setup, RDP + SSH + embedded desktop. vTPM included.",
+			Description: "自动下载微软官方镜像（约 6.9 GiB），无人值守安装 Windows 11 企业评估版桌面（简体中文，90 天）。", DescriptionEn: "Automatically download Microsoft's official image (about 6.9 GiB) and install the Windows 11 Enterprise Evaluation desktop (Simplified Chinese, 90 days).",
 			BaseName: "Windows 本地虚拟机", Config: rawJSON(map[string]any{
 				"guest_os": "windows-11", "cpus": 8, "memory_mb": 16384, "disk_gb": 100,
 				"generation": 2, "secure_boot": "on", "enable_vnc": true, "language": "zh-CN",
 			}), Tags: []string{"桌面", "全自动安装", "在线下载", "Windows"},
-			Note: "首次约下载 6.9 GB 评估版镜像（微软官方 CDN，应用内断点续传，缓存后复用），安装约 15–30 分钟，无需跳转评估中心。评估版 90 天到期后需重建；高级选项可填本机已有 iso_path。"},
-		{ID: "macos-vm-template", Provider: macosvm.Type, Category: "desktop", Icon: "desktop",
+			Note: "首次约下载 6.9 GiB 评估版镜像。需要 Windows 宿主和 Hyper-V 或 WSL/QEMU。安装耗时取决于网络及宿主性能。"},
+		{ID: "macos-vm-template", Provider: macosvm.Type, Category: "import", Icon: "desktop",
 			Name: "macOS 桌面 · 本地模板克隆", NameEn: "macOS Desktop · Local template clone",
 			Description:   "在 Apple Silicon Mac 上通过 Virtualization.framework（Tart）秒级克隆本机已用 Apple 官方 IPSW 初始化的 macOS 桌面模板，保留原模板。4 vCPU / 8 GB。",
 			DescriptionEn: "APFS copy-on-write clone of a local Apple-IPSW macOS desktop template via Virtualization.framework (Tart) on Apple Silicon. Keeps the template intact. 4 vCPU / 8 GB.",
@@ -242,14 +242,14 @@ func (s *Server) presetDefs() []EnvPreset {
 				"template": "", "cpus": 4, "memory_mb": 8192, "display": "1440x900", "headless_vnc": true,
 			}), Tags: []string{"macOS", "桌面", "Apple Silicon"}, AltPreset: "ssh-mac",
 			Note: "需物理 Apple Silicon Mac（不支持无嵌套虚拟化的虚拟机宿主）及 Tart；仅克隆本机由 Apple 官方 IPSW 创建的模板，不使用第三方预打包磁盘。"},
-		{ID: "macos-vm-ipsw", Provider: macosvm.Type, Category: "vm", Icon: "desktop",
-			Name: "本地虚拟机 · macOS（Apple 官方 IPSW）", NameEn: "Local VM · macOS (Official Apple IPSW)",
-			Description:   "在 Apple Silicon Mac 上通过 Virtualization.framework 直接从 Apple 官方恢复 IPSW 创建全新 macOS 桌面虚拟机（4 vCPU / 8 GB / 60 GB）。",
-			DescriptionEn: "Create a fresh macOS desktop VM directly from Apple's official recovery IPSW via Virtualization.framework on Apple Silicon (4 vCPU / 8 GB / 60 GB).",
+		{ID: "macos-vm-ipsw", Provider: macosvm.Type, Category: "system", Icon: "desktop",
+			Name: "macOS 桌面 · Apple 官方镜像", NameEn: "macOS Desktop · Official Apple image",
+			Description:   "Tart 自动下载 Apple 官方恢复镜像（约 13–17 GB）并安装。需要支持虚拟化的 Apple Silicon Mac，首次开机完成 macOS 设置。",
+			DescriptionEn: "Tart automatically downloads and installs Apple's official recovery image (about 13–17 GB). Requires Apple Silicon virtualization. Complete macOS setup on first boot.",
 			BaseName:      "macOS 本地虚拟机", Config: rawJSON(map[string]any{
 				"ipsw_path": "latest", "cpus": 4, "memory_mb": 8192, "disk_gb": 60, "display": "1440x900", "headless_vnc": true,
 			}), Tags: []string{"macOS", "桌面", "Apple 官方 IPSW"}, AltPreset: "ssh-mac",
-			Note: "首次创建会从 Apple 官方下载对应版本的恢复 IPSW（约 13–17 GB）；完成一次后建议将其保留为本地模板，日常用「macOS 桌面 · 本地模板克隆」秒级克隆。"},
+			Note: "使用 Tart 选择的最新恢复镜像。虚拟机分配 4 vCPU、8 GB 内存和 60 GB 虚拟磁盘，首次创建耗时取决于下载速度。"},
 		{ID: "hyperv-macos", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
 			Name: "本地虚拟机 · macOS（不可用）", NameEn: "Local VM · macOS (unavailable)",
 			Description: "Apple 许可只允许在 Apple 硬件上运行 macOS 虚拟机，Windows 电脑无法合规创建。可改用「远程 Mac（SSH + 屏幕共享）」接入你自己的 Mac。", DescriptionEn: "Apple's license only allows macOS VMs on Apple hardware. Connect your own Mac instead (SSH + Screen Sharing).",
@@ -261,15 +261,15 @@ func (s *Server) presetDefs() []EnvPreset {
 			BaseName: "远程 Mac", Config: rawJSON(map[string]any{"host": "", "port": 22, "user": "", "os": "darwin", "vnc_port": 5900, "host_key_policy": "tofu"}),
 			Tags: []string{"macOS", "桌面", "屏幕共享"},
 			Note: "填写 Mac 的地址、用户名与密码（或私钥）。桌面页签使用 Apple 屏幕共享认证，显示完整 macOS 桌面（非控制台）。"},
-		{ID: "hyperv-fedora", Provider: hyperv.Type, Category: "vm", Icon: "desktop",
-			Name: "本地虚拟机 · Fedora Workstation 桌面", NameEn: "Local VM · Fedora Workstation Desktop",
-			Description: "全自动安装（kickstart）：应用内在线下载 Fedora 44，安装中文 GNOME 桌面（强制 Xorg + x11vnc），内嵌桌面开箱即用，终端/文件就绪。8 vCPU / 16 GB / 80 GB。", DescriptionEn: "Zero-touch in-app Fedora 44 download, Chinese GNOME on Xorg + x11vnc for embedded desktop, terminal/files ready.",
+		{ID: "hyperv-fedora", Provider: hyperv.Type, Category: "system", Icon: "desktop",
+			Name: "本地虚拟机 · Fedora 44 Xfce 桌面", NameEn: "Local VM · Fedora 44 Xfce Desktop",
+			Description: "自动下载 Fedora 44 官方安装镜像（约 1.1 GiB）和软件包，无人值守安装 Xfce 桌面。", DescriptionEn: "Automatically download the official Fedora 44 installer (about 1.1 GiB) and packages and install the Xfce desktop.",
 			BaseName: "Fedora 本地虚拟机", Config: rawJSON(map[string]any{
 				"guest_os": "fedora-workstation", "cpus": 8, "memory_mb": 16384, "disk_gb": 80,
 				"generation": 2, "secure_boot": "off", "enable_vnc": true, "language": "zh-CN",
 				"iso_url": hyperv.FedoraWorkstationISOURL,
 			}), Tags: []string{"桌面", "全自动安装", "在线下载", "Fedora"},
-			Note: "完整 GNOME Workstation 桌面（非控制台）。首次联网下载安装介质与软件包（应用内进度），约 15–40 分钟；桌面页签经 SSH 隧道连接客户机 x11vnc。"},
+			Note: "需要 Windows 宿主和 Hyper-V 或 WSL/QEMU。安装时会联网下载 Xfce 桌面软件包。"},
 		// 高级/终端容器（非桌面主路径）：排在全部桌面 VM 卡片之后
 		{ID: "docker-ubuntu-server", Provider: "docker", Category: "container", Icon: "docker",
 			Name: "Ubuntu Server（高级 · 终端）", NameEn: "Ubuntu Server (advanced · terminal)",
@@ -285,7 +285,7 @@ func (s *Server) presetDefs() []EnvPreset {
 			BaseName: "Debian", Config: rawJSON(map[string]any{"image": "debian:bookworm-slim", "cpus": 1, "memory_mb": 1024}), Tags: []string{"高级", "终端", "Debian"}},
 		{ID: "docker-fedora", Provider: "docker", Category: "container", Icon: "docker",
 			Name: "Fedora（高级 · 终端）", NameEn: "Fedora (advanced · terminal)",
-			Description: "fedora:40 无图形界面容器，1 核 / 2 GB。需要 Fedora 桌面请选「本地虚拟机 · Fedora Workstation」。", DescriptionEn: "fedora:40 console-only. For Fedora desktop use the local Fedora Workstation VM.",
+			Description: "fedora:40 无图形界面容器，1 核 / 2 GB。需要 Fedora 桌面请选「本地虚拟机 · Fedora 44 Xfce 桌面」。", DescriptionEn: "fedora:40 console-only. For a Fedora desktop use the local Fedora Xfce VM.",
 			BaseName: "Fedora", Config: rawJSON(map[string]any{"image": "fedora:40", "cpus": 1, "memory_mb": 2048}), Tags: []string{"高级", "终端", "Fedora"}},
 		// VirtualBox still not implemented — grey tip only.
 		{ID: "virtualbox", Provider: "virtualbox", Category: "vm", Icon: "desktop",
@@ -293,7 +293,7 @@ func (s *Server) presetDefs() []EnvPreset {
 			Description: "通过 VirtualBox 创建虚拟机（尚未接入；请用本机虚拟机 Hyper-V 或 Docker）。", DescriptionEn: "VirtualBox not wired yet; use Hyper-V or Docker.",
 			BaseName: "VirtualBox", Config: rawJSON(map[string]any{}), Tags: []string{"跨平台", "即将支持"}},
 	}
-	return append(list, aiPresets()...)
+	return append(append(list, agentPresets()...), aiPresets()...)
 }
 
 func androidAVDPreset(apiLevel, version int) EnvPreset {
@@ -320,13 +320,36 @@ func webtopPreset(id, desktop, tag string) EnvPreset {
 		})}
 }
 
+// Published images provide the app and its startup command. AgentOS creates
+// separate containers and volumes and publishes app ports on loopback.
+func appPreset(category, id, name, description, descriptionEn string, cfg dockerprov.Config) EnvPreset {
+	return EnvPreset{ID: "docker-" + id, Provider: "docker", Category: category, Icon: "docker",
+		Name: name, NameEn: name, BaseName: name, Description: description,
+		DescriptionEn: descriptionEn, Config: rawJSON(cfg)}
+}
+
+func agentPresets() []EnvPreset {
+	return []EnvPreset{
+		appPreset("agent", "agent-zero", "Agent Zero",
+			"自带 Linux XFCE 桌面、浏览器和文件工作区。创建后在概览打开应用，按向导连接模型。",
+			"Includes a Linux XFCE desktop, browser and file workspace. Open the app from Overview and connect a model in setup.",
+			dockerprov.Config{
+				Image:         "agent0ai/agent-zero@sha256:0490714bf25bf481ea50d59ead21acec04344cee410a86b4e159908cb92ed8a2",
+				NativeCommand: true, ServicePort: 80, ShmMB: 1024, DataDirs: []string{"/a0/usr"},
+			}),
+		appPreset("agent", "flowise", "Flowise",
+			"可视化搭建智能体和模型工作流。创建后在概览打开应用，创建管理员账号，再连接模型。",
+			"Build agents and model workflows visually. Open the app from Overview, create an administrator account, then connect a model.",
+			dockerprov.Config{
+				Image:         "flowiseai/flowise@sha256:cf880b17b1290fbaebebc76c33954bde67b3775aff95feec72a1d060cc81e43d",
+				NativeCommand: true, ServicePort: 3000, DataDirs: []string{"/home/node"},
+			}),
+	}
+}
+
 func aiPresets() []EnvPreset {
-	// Published images provide the app and its native startup command. AgentOS
-	// owns each container and its data volumes, and publishes only on loopback.
 	preset := func(id, name, description, descriptionEn string, cfg dockerprov.Config) EnvPreset {
-		return EnvPreset{ID: "docker-" + id, Provider: "docker", Category: "ai", Icon: "docker",
-			Name: name, NameEn: name, BaseName: name, Description: description,
-			DescriptionEn: descriptionEn, Config: rawJSON(cfg)}
+		return appPreset("ai", id, name, description, descriptionEn, cfg)
 	}
 	return []EnvPreset{
 		preset("jupyterlab", "JupyterLab",

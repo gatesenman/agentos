@@ -2,16 +2,16 @@
 
 AgentOS 在 **Windows 宿主**上通过 **Hyper-V**（提供方 `hyperv`）**全自动**创建可直接使用的桌面虚拟机：
 自动下载官方镜像 → 生成无人值守应答盘 → 创建 Gen2 VM → 无人值守安装 → 生成登录账户 → 内置终端 / 文件 / 桌面。
-用户只需在向导里点一次「创建」。
+在向导的「自动安装系统」选中系统后，点击「安装系统」。
 
 在「设置 → 虚拟化」可为新虚拟机设定默认存储位置。填写管理端 Windows 的本地绝对路径，留空使用系统默认位置。新建向导的「高级选项」可单独指定某台虚拟机的目录。已创建的虚拟机继续使用各自保存的位置。
 
-| | Ubuntu 24.04 桌面 | Windows 11 | Fedora Workstation（高级） | macOS |
+| | Ubuntu 24.04 桌面 | Windows 11 | Fedora 44 Xfce | macOS |
 |---|---|---|---|---|
 | 预设 | `hyperv-ubuntu-2404` | `hyperv-windows11` | `hyperv-fedora` | `hyperv-macos`（置灰）→ `ssh-mac` |
 | 镜像 | ubuntu-24.04.5.1-desktop-amd64.iso（官方，SHA-256 校验） | Win11 25H2 企业版评估版（微软直链，zh-CN / en-US，90 天评估） | Fedora 44 Everything netinst | 不提供（Apple 许可） |
 | 无人值守 | autoinstall（CIDATA 应答盘 + GRUB 键入启动参数） | autounattend.xml（跳过 TPM/联网检查、本地管理员、自动登录） | kickstart（OEMDRV 应答盘） | — |
-| 桌面 | 内置桌面页签（x11vnc 仅本机监听，经 SSH 隧道）+ Hyper-V 窗口 | 系统远程桌面（mstsc，已预填账户）+ 内置桌面页签（TightVNC 仅本机，经 SSH 隧道）+ Hyper-V 窗口 | Hyper-V 窗口（GNOME 仅 Wayland，无内置 VNC） | 远程 Mac：SSH + 屏幕共享 |
+| 桌面 | 内置桌面页签（x11vnc 仅本机监听，经 SSH 隧道）+ Hyper-V 窗口 | 系统远程桌面（mstsc，已预填账户）+ 内置桌面页签（TightVNC 仅本机，经 SSH 隧道）+ Hyper-V 窗口 | 内置桌面页签（Xfce 和 x11vnc，经 SSH 隧道）+ Hyper-V 窗口 | 远程 Mac：SSH + 屏幕共享 |
 | 终端 / 文件 | SSH（生成 ed25519 密钥，主机密钥预置并固定） | OpenSSH Server（管理员 authorized_keys） | SSH | SSH |
 | 账户 | `agent` + 随机密码（界面可显示/复制） | 同左（本地管理员） | 同左 | 用户填写 |
 
@@ -36,7 +36,7 @@ AgentOS 在 **Windows 宿主**上通过 **Hyper-V**（提供方 `hyperv`）**全
 |---|---|---|
 | lifecycle | ✓ | 创建、启动、关机、移除环境。永久删除会移除 VM 及磁盘目录。 |
 | exec / files | ✓ | 经客户机 SSH（复用 ssh 提供方） |
-| desktop.vnc | ✓ | Ubuntu / Windows：SSH 隧道到客户机 127.0.0.1:5900 |
+| desktop.vnc | ✓ | Ubuntu / Windows / Fedora：SSH 隧道到客户机 127.0.0.1:5900 |
 | screenshot | ✓ | `GET /envs/{id}/screenshot?w=` → PNG |
 | open native | ✓ | `POST /envs/{id}/open {"kind":"console"|"rdp"}` → vmconnect / mstsc（cmdkey 预填凭据） |
 | metrics | ✓ | Hyper-V CPU/内存 + VHDX 占用；连上客户机后补充客户机指标 |

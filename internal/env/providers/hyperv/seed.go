@@ -561,9 +561,9 @@ func WindowsSeed(p SeedParams, extra []SeedFile) ([]SeedFile, error) {
 	return append(files, extra...), nil
 }
 
-// ---------------- Fedora Workstation (kickstart) ----------------
+// ---------------- Fedora Xfce (kickstart) ----------------
 
-const fedoraKickstart = `# AgentOS unattended Fedora Workstation (GNOME on Xorg + x11vnc)
+const fedoraKickstart = `# AgentOS unattended Fedora Xfce (Xorg + x11vnc)
 text
 lang {{.Locale}}
 keyboard us
@@ -578,18 +578,18 @@ bootloader --append="video=Virtual-1:1920x1080"
 rootpw --lock
 user --name={{.User}} --groups=wheel --password={{.PasswordHash}} --iscrypted --gecos="AgentOS"
 sshkey --username={{.User}} "{{.AuthorizedKey}}"
-services --enabled=sshd,hypervkvpd,hypervvssd
+services --enabled=sshd,hypervkvpd,hypervvssd,lightdm
 firstboot --disable
 xconfig --startxonboot
 reboot
 
 %packages
-@^workstation-product-environment
+@^xfce-desktop-environment
+firefox
 hyperv-daemons
 openssh-server
 x11vnc
 ibus-libpinyin
--gnome-initial-setup
 %end
 
 %post --log=/root/agentos-post.log
@@ -598,36 +598,15 @@ echo '{{b64 .HostKeyPub}}' | base64 -d > /etc/ssh/ssh_host_ed25519_key.pub
 chmod 600 /etc/ssh/ssh_host_ed25519_key; chmod 644 /etc/ssh/ssh_host_ed25519_key.pub
 restorecon -R /etc/ssh || true
 echo "{{.User}} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-agentos; chmod 440 /etc/sudoers.d/90-agentos
-# GDM: automatic login into an Xorg session (x11vnc needs X11; do not leave Wayland-only)
-mkdir -p /etc/gdm
-cat > /etc/gdm/custom.conf <<EOC
-[daemon]
-AutomaticLoginEnable=True
-AutomaticLogin={{.User}}
-WaylandEnable=false
+# Start the Xfce X11 session so x11vnc can share the desktop.
+mkdir -p /etc/lightdm/lightdm.conf.d
+cat > /etc/lightdm/lightdm.conf.d/90-agentos.conf <<EOC
+[Seat:*]
+user-session=xfce
+autologin-session=xfce
+autologin-user={{.User}}
+autologin-user-timeout=0
 EOC
-mkdir -p /var/lib/AccountsService/users
-printf '[User]\nLanguage={{.Locale}}\nSession=gnome-xorg\nSystemAccount=false\n' > /var/lib/AccountsService/users/{{.User}}
-mkdir -p /etc/dconf/db/local.d /etc/dconf/profile
-printf 'user-db:user\nsystem-db:local\n' > /etc/dconf/profile/user
-cat > /etc/dconf/db/local.d/00-agentos <<'EOC'
-[org/gnome/desktop/screensaver]
-lock-enabled=false
-idle-activation-enabled=false
-[org/gnome/desktop/session]
-idle-delay=uint32 0
-[org/gnome/settings-daemon/plugins/power]
-sleep-inactive-ac-type='nothing'
-sleep-inactive-battery-type='nothing'
-idle-dim=false
-[org/gnome/desktop/lockdown]
-disable-lock-screen=true
-[org/gnome/shell]
-welcome-dialog-last-shown-version='999'
-[org/gnome/desktop/input-sources]
-sources=[('xkb', 'us'), ('ibus', 'libpinyin')]
-EOC
-dconf update || true
 # AgentOS desktop tab: share the logged-in X session on guest loopback only
 cat > /usr/local/bin/agentos-vnc <<'EOC'
 #!/bin/sh
@@ -643,11 +622,8 @@ cat > /etc/xdg/autostart/agentos-x11vnc.desktop <<'EOC'
 Type=Application
 Name=AgentOS VNC
 Exec=/usr/local/bin/agentos-vnc
-X-GNOME-Autostart-enabled=true
 NoDisplay=true
 EOC
-mkdir -p /home/{{.User}}/.config; echo yes > /home/{{.User}}/.config/gnome-initial-setup-done
-chown -R {{.User}}:{{.User}} /home/{{.User}}/.config || true
 dnf install -y google-noto-sans-cjk-ttc-fonts google-noto-sans-cjk-fonts || true
 systemctl set-default graphical.target
 mkdir -p /var/lib/agentos; date -Is > /var/lib/agentos/installed
