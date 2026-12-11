@@ -149,6 +149,9 @@ func (e *hypervEnv) Delete(ctx context.Context) error {
 	if e.cfg.usingQEMU() {
 		return e.qemuDelete(ctx)
 	}
+	if !env.IsPurge(ctx) {
+		return e.Stop(ctx)
+	}
 	e.dropGuest()
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
@@ -462,12 +465,18 @@ func rgb565ToPNG(s string) ([]byte, error) {
 //	kind "console": vmconnect.exe (Hyper-V window; enhanced session for Windows guests)
 //	kind "rdp":     mstsc.exe with the generated credentials pre-stored (Windows guests)
 func (e *hypervEnv) OpenNative(ctx context.Context, kind string) error {
+	if e.cfg.usingQEMU() {
+		return env.ErrUnsupported
+	}
 	if runtime.GOOS != "windows" {
 		return errNotWindows
 	}
 	switch kind {
 	case "", "console":
 		exe := filepath.Join(os.Getenv("SystemRoot"), "System32", "vmconnect.exe")
+		if _, err := os.Stat(exe); err != nil {
+			return err
+		}
 		// via ShellExecute ("start") so a non-elevated AgentOS gets the UAC prompt vmconnect needs
 		return exec.Command("cmd.exe", "/c", "start", "", exe, "localhost", e.name()).Start()
 	case "rdp":

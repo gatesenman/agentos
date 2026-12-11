@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ func (provider) CapabilitiesFor(rec *env.Record) []env.Capability {
 	if c.hasGuestAccess() {
 		caps = append(caps, env.CapExec, env.CapFiles, env.CapInstallAgent)
 	}
-	if c.EnableVNC {
+	if c.usesDiskImage() && c.usingQEMU() || !c.usesDiskImage() && c.EnableVNC {
 		caps = append(caps, env.CapDesktopVNC)
 	}
 	return caps
@@ -171,6 +172,22 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	if c.Backend == "" && d.Backend != "" {
 		c.Backend = d.Backend
 	}
+	useQEMU := c.usingQEMU()
+	if !useQEMU && d.Backend == BackendQEMUWSL {
+		return fmt.Errorf("%w: 该虚拟机使用 Hyper-V / this VM requires Hyper-V", errNotAvailable)
+	}
+	if useQEMU {
+		c.Backend = BackendQEMUWSL
+		if c.WSLDistro == "" {
+			if d.Backend != BackendQEMUWSL {
+				d = detectQEMUWSL(ctx)
+				if !d.Available {
+					return fmt.Errorf("%w: %s", errNotAvailable, d.Reason)
+				}
+			}
+			c.WSLDistro = d.wslDistro
+		}
+	}
 	if c.VMName == "" {
 		c.VMName = "agentos-" + sanitizeName(rec.ID)
 		if rec.Name != "" {
@@ -190,25 +207,44 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 			env.SaveConfig(ctx, r)
 		}
 	}
-	save(map[string]any{"vm_name": c.VMName, "vhd_path": c.VHDPath, "store_root": c.StoreRoot, "phase": PhaseDownload, "backend": c.Backend})
+	initial := map[string]any{"vm_name": c.VMName, "vhd_path": c.VHDPath, "store_root": c.StoreRoot, "backend": c.Backend}
+	if useQEMU {
+		initial["wsl_distro"] = c.WSLDistro
+	} else {
+		initial["phase"] = PhaseDownload
+	}
+	save(initial)
 
-	if c.usingQEMU() || d.Backend == BackendQEMUWSL {
-		c.Backend = BackendQEMUWSL
+	if useQEMU {
 		return provider{}.createQEMUWSL(ctx, rec, &c, save)
 	}
 
-	// 1. install media (Hyper-V path)
+	// 1. Boot media (Hyper-V path).
 	c.Phase = PhaseDownload
-	isoPath, needsISO, note, err := resolveISO(ctx, &c)
-	if err != nil {
-		return err
+	var isoPath string
+	if c.usesDiskImage() {
+		if err := prepareHyperVDisk(ctx, c); err != nil {
+			return err
+		}
+	} else {
+		path, needsISO, note, err := resolveISO(ctx, &c)
+		if err != nil {
+			return err
+		}
+		c.NeedsISO, c.Notes = needsISO, note
+		isoPath = path
+		if needsISO && c.ISOURL != "" && c.VMID == "" {
+			// Don't provision an empty VM on download failure. Retrying can
+			// finish the cached download before the installer is attached.
+			save(map[string]any{"needs_iso": true, "notes": note})
+			return errors.New(note)
+		}
 	}
-	c.NeedsISO, c.Notes = needsISO, note
 	if isoPath != "" {
 		c.ISOPath = isoPath
 	}
-	if needsISO {
-		env.Logf(ctx, "warn", "%s", note)
+	if c.NeedsISO {
+		env.Logf(ctx, "warn", "%s", c.Notes)
 	}
 
 	if c.GuestOS == GuestUbuntu2404 && isoPath != "" {
@@ -256,8 +292,12 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	if created.TPM != "" {
 		env.Logf(ctx, "info", "虚拟 TPM / vTPM: %s", created.TPM)
 	}
+	phase := PhaseInstall
+	if c.usesDiskImage() {
+		phase = PhaseCreate
+	}
 	save(map[string]any{"vm_id": c.VMID, "vm_name": c.VMName, "switch_name": c.SwitchName, "iso_path": c.ISOPath,
-		"needs_iso": c.NeedsISO, "notes": c.Notes, "phase": PhaseInstall})
+		"needs_iso": c.NeedsISO, "notes": c.Notes, "phase": phase})
 
 	// 4. boot (+ keystrokes for the installer boot menu on a fresh VM)
 	started := time.Now()
@@ -275,6 +315,11 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		env.Logf(ctx, "info", "虚拟机已在运行，继续等待安装完成 / VM already running, resuming wait")
 	}
 
+	if c.usesDiskImage() {
+		save(map[string]any{"phase": PhaseReady, "notes": diskImageNote})
+		env.Logf(ctx, "info", "%s", diskImageNote)
+		return nil
+	}
 	if c.NeedsISO || !c.unattended() {
 		if c.NeedsISO {
 			c.Notes = nextStepISO(c)
@@ -332,7 +377,7 @@ func installBanner(c Config) string {
 	case GuestWindows11:
 		return "正在无人值守安装 Windows 11（通常 15–30 分钟，期间会自动重启数次）… / unattended Windows setup running"
 	case GuestFedora:
-		return "正在无人值守安装 Fedora Workstation（需联网下载软件包，通常 15–40 分钟）… / kickstart install running"
+		return "正在无人值守安装 Fedora Xfce（需联网下载软件包）… / kickstart install running"
 	default:
 		return "正在无人值守安装 Ubuntu 24.04 桌面（通常 10–25 分钟，含中文语言包与远程桌面组件）… / autoinstall running"
 	}
@@ -344,7 +389,7 @@ func readyNote(c Config, addr string) string {
 	case GuestWindows11:
 		return "Windows 11 已就绪（" + acct + "，已自动登录）。推荐「远程桌面」打开（动态分辨率、剪贴板、声音），也可用桌面页签或终端（PowerShell over SSH）。IP " + addr
 	case GuestFedora:
-		return "Fedora Workstation 已就绪（" + acct + "，已自动登录 GNOME/Xorg）。桌面页签可直接操作（经 SSH 隧道 x11vnc）；终端/文件开箱即用。IP " + addr
+		return "Fedora 已就绪（" + acct + "，配置为自动登录 Xfce）。从桌面页签、终端或文件页访问。IP " + addr
 	default:
 		return "Ubuntu 桌面已就绪（" + acct + "，已自动登录）。桌面页签可直接操作；也可「在 Hyper-V 窗口中打开」。IP " + addr
 	}
@@ -364,6 +409,7 @@ func buildSeed(ctx context.Context, c Config, envID, path string) error {
 		AuthorizedKey: c.SSHPublicKey, HostKeyPriv: c.HostKeyPrivate, HostKeyPub: hostKeyPublic(c),
 		Locale: "zh_CN.UTF-8", WinLocale: "zh-CN", TimeZone: "Asia/Shanghai", WinTimeZone: "China Standard Time",
 		VNCPort: c.VNCPort, FedoraRel: FedoraRelease, Proxy: strings.TrimSpace(c.InstallProxy),
+		QEMUInstall: c.usingQEMU(),
 	}
 	if !c.zh() {
 		p.Locale, p.WinLocale = "en_US.UTF-8", "en-US"
@@ -422,7 +468,7 @@ func buildCreateScript(c Config, isoPath, seedPath string) string {
 		sbTemplate = "MicrosoftUEFICertificateAuthority"
 	}
 	tpm := "$false"
-	if c.isWindows() {
+	if c.GuestOS == GuestWindows11 {
 		tpm = "$true"
 	}
 	return fmt.Sprintf(`

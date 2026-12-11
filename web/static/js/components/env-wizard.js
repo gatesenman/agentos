@@ -5,14 +5,17 @@
 import { h, icon, toast, dialog, copyText } from '../util.js';
 import { api } from '../api.js';
 import { t, getLang } from '../i18n.js';
-import { store, providers as loadProviders, presets as loadPresets } from '../store.js';
+import { store, subscribe, providers as loadProviders, presets as loadPresets } from '../store.js';
 import { schemaForm, placeholder } from './ui.js';
 import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill } from './env-common.js';
 import { logo, illustration } from './logos.js';
 
-const CAT_ORDER = ['agentos', 'container', 'ssh', 'vm'];
+const CAT_ORDER = ['system', 'desktop', 'agent', 'mobile', 'ai', 'import', 'agentos', 'ssh', 'vm', 'container'];
 const isWin = /Win/i.test(navigator.userAgent) || navigator.platform === 'Win32';
 const presetName = (p) => (getLang() === 'en' && p.name_en) || p.name;
+const needsConfig = (p) => (p?.provider === 'ssh' && p.config?.host === '')
+  || p?.config?.disk_image_path === '' || (p?.provider === 'android' && p.config?.serial === '')
+  || (p?.provider === 'macosvm' && p.config?.template === '' && !p.config?.ipsw_path);
 const presetDesc = (p) => {
   // Windows-first copy for local Agent OS presets (host screen, not Xvfb).
   if (isWin && (p.id === 'agentos-desktop' || p.id === 'agentos-windows')) return t('wiz.presetWinLocal');
@@ -20,8 +23,7 @@ const presetDesc = (p) => {
 };
 
 
-// Prefer recommended desktop-like presets (docker-desktop / docker-debian-desktop / hyperv-ubuntu-2404).
-// Never auto-select advanced/terminal console presets.
+// Prefer a complete graphical desktop when opening the wizard.
 function isAdvancedPreset(p) {
   return (p.tags || []).some((x) => x === '高级' || x === '终端' || /高级|终端/.test(String(x)));
 }
@@ -30,7 +32,9 @@ function pickDefaultPreset(list, prePreset) {
     const hit = list.find((p) => p.id === prePreset && p.available);
     if (hit) return hit;
   }
-  const preferred = ['docker-desktop', 'docker-debian-desktop', 'hyperv-ubuntu-2404'];
+  const system = list.find((p) => p.category === 'system' && p.available);
+  if (system) return system;
+  const preferred = ['docker-webtop', 'docker-desktop', 'docker-debian-desktop'];
   for (const id of preferred) {
     const hit = list.find((p) => p.id === id && p.available && !isAdvancedPreset(p));
     if (hit) return hit;
@@ -120,28 +124,35 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     d.setButtons([
       { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
       { text: t('common.cancel'), id: 'cancel', disabled: busy },
-      { text: busy ? t('wiz.creating') : t('wiz.create'), accent: true, icon: busy ? null : 'plus', id: 'quick-create', disabled: !preset || busy, onClick: async () => { await quickCreate(); return false; } }]);
+      quickAction()]);
   }
   function customizePreset() {
     if (!preset) return;
     prov = provs.find((p) => p.type === preset.provider) || null;
     if (!prov) { toast(t('wiz.noProvider'), true); return; }
-    formSeed = { ...(preset.config || {}) }; form = null; name.value = ''; mode = 'custom'; step = 2; show();
+    formSeed = { ...(preset.config || {}) }; form = null; name.value = ''; step = 2; show();
   }
   let busy = false;
+  function quickAction() {
+    const configure = needsConfig(preset);
+    const action = configure ? 'wiz.next' : preset?.category === 'system' ? 'wiz.installSystem' : 'wiz.create';
+    return { text: t(busy ? 'wiz.creating' : action), accent: true,
+      icon: busy ? null : configure ? 'right' : 'plus', id: 'quick-create', disabled: !preset || busy,
+      onClick: async () => { await quickCreate(); return false; } };
+  }
   function setCreatingUI(on) {
     busy = on;
     if (step !== 1 || mode !== 'quick') return;
     d.setButtons([
       { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
       { text: t('common.cancel'), id: 'cancel', disabled: busy },
-      { text: busy ? t('wiz.creating') : t('wiz.create'), accent: true, icon: busy ? null : 'plus', id: 'quick-create', disabled: !preset || busy, onClick: async () => { await quickCreate(); return false; } }]);
+      quickAction()]);
   }
   async function quickCreate() {
     if (busy) { toast(t('wiz.createBusy')); return; }
     if (!preset) { toast(t('wiz.selectPreset'), true); return; }
     if (!preset.available) { toast(preset.reason || t('wiz.unavailable'), true); return; }
-    if (preset.provider === 'ssh' && preset.config && preset.config.host === '') { customizePreset(); return; } // needs an address
+    if (needsConfig(preset)) { customizePreset(); return; }
     setCreatingUI(true);
     toast(t('wiz.creatingHint'));
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -149,8 +160,6 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     try {
       created = await api('POST', '/envs', { preset: preset.id }, ac ? { signal: ac.signal } : undefined);
       prov = provs.find((p) => p.type === preset.provider) || { type: preset.provider, name: presetName(preset) };
-      toast(t('wiz.created', { name: created.name }));
-      created._toasted = true;
       busy = false;
       step = 3; show();
     } catch (e) {
@@ -188,7 +197,17 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     d.setButtons(['sp', { text: t('common.cancel'), id: 'cancel' }, { text: t('wiz.next'), accent: true, id: 'next', disabled: !prov, onClick: () => { step = 2; show(); return false; } }]);
   }
   function step2() {
-    if (!form) form = schemaForm(prov.config_schema || {}, formSeed);
+    if (!form) {
+      let schema = prov.config_schema || {};
+      if (formSeed.disk_image_path === '') {
+        const properties = { ...schema.properties };
+        for (const key of ['iso_path', 'iso_url', 'disk_image', 'disk_gb', 'unattended', 'language', 'install_proxy', 'guest_user', 'enable_vnc', 'vnc_port', 'rdp_port']) {
+          delete properties[key];
+        }
+        schema = { ...schema, properties, required: [...(schema.required || []), 'disk_image_path'] };
+      }
+      form = schemaForm(schema, formSeed);
+    }
     if (!name.value) name.value = suggestName(preset && formSeed !== null && preset.provider === prov.type && Object.keys(formSeed).length ? preset.base_name : (prov.type === 'agentos-local' ? t('wiz.defNameLocal') : prov.name));
     content.replaceChildren(
       h('div', { class: 'wiz-prov' }, logo(prov, 40), h('div', { class: 'grow' }, h('b', {}, prov.name), h('div', { class: 'small muted' }, prov.description || '')), h('button', { type: 'button', class: 'btn sm subtle', onclick: () => { step = 1; show(); } }, icon('edit'), t('wiz.change'))),
@@ -251,16 +270,17 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     }
   }
   async function step4() {
-    const e = store.envs.find((x) => x.id === created.id) || created;
+    const status = h('span');
     const sum = h('div', { class: 'sum' },
       h('span', {}, t('wiz.sumName')), h('b', {}, created.name),
       h('span', {}, t('wiz.sumType')), h('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, logo(prov || created, 18), (prov && prov.name) || created.provider),
-      h('span', {}, t('wiz.sumState')), h('span', {}, envStatePill(e)));
+      h('span', {}, t('wiz.sumState')), status);
     const join = h('div', { class: 'join-slot', style: 'width:100%' });
-    content.replaceChildren(h('div', { class: 'wiz-done', 'data-step': 'done' }, illustration('done'), h('h3', {}, t('wiz.doneTitle')), h('p', {}, t('wiz.doneMsg', { name: created.name })),
-      e.busy || e.state === 'creating' ? h('p', { class: 'small' }, t('wiz.doneProvisioning')) : null, sum, join));
+    const result = h('div', { 'aria-live': 'polite' });
+    content.replaceChildren(h('div', { class: 'wiz-done', 'data-step': 'done' }, result, sum, join));
     const openCreated = (e) => {
-      const desk = (e.capabilities || []).some((c) => c === 'desktop.vnc' || c === 'desktop.screen');
+      e = store.envs.find((x) => x.id === e.id) || e;
+      const desk = e.state === 'running' && !e.busy && (e.capabilities || []).some((c) => c === 'desktop.vnc' || c === 'desktop.screen');
       location.assign('#/envs/' + encodeURIComponent(e.id) + (desk ? '/desktop' : ''));
     };
     const goInstall = () => {
@@ -268,11 +288,31 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
       setTimeout(() => { location.assign('#/templates?env=' + encodeURIComponent(c.id)); });
       return false;
     };
-    d.setButtons([
-      { text: t('wiz.doneAnother'), id: 'another', onClick: () => { const c = created; d.close(c); setTimeout(() => openEnvWizard().then((x) => x && openCreated(x))); return false; } },
-      { text: t('wiz.doneInstall'), id: 'install-tools', icon: 'install', onClick: goInstall },
-      'sp',
-      { text: t('wiz.doneOpen'), accent: true, id: 'done', icon: 'right', onClick: () => { const c = created; d.close(c); setTimeout(() => openCreated(c)); return false; } }]);
+    let last;
+    const renderStatus = () => {
+      const e = store.envs.find((x) => x.id === created.id) || created;
+      if (e === last) return;
+      last = e;
+      const provisioning = e.busy === 'provisioning' || e.state === 'creating';
+      const failed = e.state === 'error';
+      const waitingForISO = e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true');
+      const ready = !failed && !provisioning && !waitingForISO;
+      result.replaceChildren(
+        ...(ready ? [illustration('done')] : []),
+        h('h3', {}, t(provisioning ? 'wiz.creating' : ready ? 'wiz.doneTitle' : 'wiz.doneFailed')),
+        h('p', {}, provisioning ? t('wiz.doneProvisioning')
+          : waitingForISO ? (e.config?.notes || t('desk.hypervNeedsISO'))
+          : failed ? (e.error || e.status?.message || t('wiz.doneFailedHint')) : t('wiz.doneMsg', { name: created.name })));
+      status.replaceChildren(envStatePill(e));
+      d.setButtons([
+        { text: t('wiz.doneAnother'), id: 'another', onClick: () => { d.close(e); setTimeout(() => openEnvWizard()); return false; } },
+        { text: t('wiz.doneInstall'), id: 'install-tools', icon: 'install', disabled: !ready || !(e.capabilities || []).includes('exec'), onClick: goInstall },
+        'sp',
+        { text: t(ready ? 'wiz.doneOpen' : 'wiz.doneDetails'), accent: true, id: 'done', icon: 'right', onClick: () => { d.close(e); setTimeout(() => openCreated(e)); return false; } }]);
+    };
+    renderStatus();
+    const unsubscribe = subscribe(renderStatus);
+    d.done.then(unsubscribe);
     if (prov.type !== 'agentos-remote') return;
     join.replaceChildren(h('div', { class: 'row', style: 'justify-content:center' }, h('span', { class: 'spinner sm' }), t('wiz.joinLoading')));
     try { const j = await api('POST', `/envs/${encodeURIComponent(created.id)}/join`); join.replaceChildren(h('div', { class: 'card', style: 'text-align:left;margin:8px 0 0' }, h('div', { class: 'card-h' }, h('h3', {}, icon('link'), t('join.title'))), joinPanel(j))); }
@@ -281,7 +321,6 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   if (prov) step = 2;
   show();
   await d.done;
-  if (created && !created._toasted) toast(t('wiz.created', { name: created.name }));
   return created;
 }
 

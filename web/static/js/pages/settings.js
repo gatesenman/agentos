@@ -11,14 +11,60 @@ const seg = (cur, items, onPick) => {
   draw(cur); return box;
 };
 
+function vmStorageRow(setting) {
+  const path = h('input', { type: 'text', class: 'mono grow', 'aria-label': t('settings.vmStorage'),
+    value: setting.store_root, placeholder: setting.system_root, spellcheck: 'false' });
+  const save = h('button', { type: 'submit', class: 'btn sm accent' }, t('common.save'));
+  const feedback = h('div', { class: 'err-msg', role: 'status' });
+  const form = h('form', { class: 'vm-storage-form', onsubmit: async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    path.readOnly = true;
+    feedback.textContent = '';
+    try {
+      const next = await api('PUT', '/settings/vm-storage', { store_root: path.value });
+      path.value = next.store_root;
+      path.placeholder = next.system_root;
+      toast(t('settings.vmStorageSaved'));
+    } catch (err) {
+      feedback.textContent = err.message;
+    } finally {
+      save.disabled = false;
+      path.readOnly = false;
+    }
+  } }, h('div', { class: 'row' }, path, save), feedback);
+  return srow('folder', t('settings.vmStorage'), t('settings.vmStorageD'), null, form);
+}
+
+function dockerEngineRow() {
+  const status = h('span', { class: 'small muted', role: 'status' });
+  const refresh = h('button', { type: 'button', class: 'btn sm', onclick: () => check(true) }, icon('restart'), t('settings.dockerCheck'));
+  async function check(fresh) {
+    refresh.disabled = true;
+    status.textContent = t('wiz.testing');
+    try {
+      const result = await api('GET', '/settings/docker-engine' + (fresh ? '?refresh=1' : ''));
+      status.textContent = t(result.available ? 'settings.dockerConnected' : 'settings.dockerUnavailable');
+      if (!result.available && result.reason) status.textContent += ' · ' + result.reason;
+    } catch (err) {
+      status.textContent = t('wiz.testFail', { msg: err.message });
+    } finally {
+      refresh.disabled = false;
+    }
+  }
+  check(false);
+  return srow('container', 'Docker', t('settings.dockerD'), h('div', { class: 'row' }, status, refresh));
+}
+
 export default {
   get title() { return t('nav.settings'); },
   async render(el) {
     const body = h('div', { class: 'settings' });
     el.append(page({ title: t('nav.settings'), body }).el);
-    const [tok, ver, shell] = await Promise.all([
+    const [tok, ver, shell, vmStorage] = await Promise.all([
       api('GET', '/settings/node-token').catch(() => ({ token: '' })), api('GET', '/version').catch(() => ({})),
-      window.agentosShellInfo ? window.agentosShellInfo().catch(() => null) : Promise.resolve(null)]);
+      window.agentosShellInfo ? window.agentosShellInfo().catch(() => null) : Promise.resolve(null),
+      MOCK ? Promise.resolve(null) : api('GET', '/settings/vm-storage').catch(() => null)]);
     let token = tok.token || '', shown = false;
     const tokEl = h('code', { class: 'mono selectable' });
     const showBtn = h('button', { class: 'btn sm', onclick: () => { shown = !shown; sync(); } });
@@ -40,6 +86,8 @@ export default {
       h('div', { class: 'section-t' }, t('settings.appearance')),
       srow('palette', t('settings.theme'), t('settings.themeD'), seg(getTheme(), [['light', t('theme.light'), 'sun'], ['dark', t('theme.dark'), 'moon'], ['system', t('theme.system'), 'monitor']], setTheme)),
       srow('globe', t('lang.label'), t('settings.langD'), h('select', { 'aria-label': t('lang.label'), onchange: (e) => setLang(e.target.value) }, languages.map(([v, l]) => h('option', { value: v, selected: v === getLang() }, l)))),
+      ...(!MOCK ? [h('div', { class: 'section-t' }, t('settings.virtualization')),
+        ...(vmStorage ? [vmStorageRow(vmStorage)] : []), dockerEngineRow()] : []),
       h('div', { class: 'section-t' }, t('settings.security')),
       srow('user', t('settings.password'), t('settings.passwordD'), null, pwForm),
       srow('key', t('settings.token'), t('settings.tokenD'), h('div', { class: 'row' }, tokEl, showBtn,

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/agentos/agentos/internal/desktop"
 )
 
 // CapabilityReporter is optionally implemented by a Provider whose effective
@@ -90,6 +92,11 @@ type CreateResumer interface {
 // without a desktop session (e.g. the Hyper-V console thumbnail).
 type Screenshotter interface {
 	Screenshot(ctx context.Context, width int) ([]byte, error)
+}
+
+// ScreenServer serves a message-oriented desktop for an environment without a node tunnel.
+type ScreenServer interface {
+	ServeScreen(ctx context.Context, conn desktop.Conn, params map[string]string) error
 }
 
 // NativeOpener is implemented by an Env that can open a native viewer on the

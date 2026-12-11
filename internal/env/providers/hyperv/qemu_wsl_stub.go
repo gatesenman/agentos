@@ -21,13 +21,12 @@ func (provider) createQEMUWSL(ctx context.Context, rec *env.Record, c *Config, s
 func (e *hypervEnv) qemuStatus(ctx context.Context) (env.Status, error) {
 	return env.Status{State: env.StateUnknown, Message: "QEMU/WSL 仅 Windows"}, nil
 }
-func (e *hypervEnv) qemuStart(ctx context.Context) error   { return errNotWindows }
-func (e *hypervEnv) qemuStop(ctx context.Context) error    { return errNotWindows }
-func (e *hypervEnv) qemuDelete(ctx context.Context) error  { return errNotWindows }
+func (e *hypervEnv) qemuStart(ctx context.Context) error  { return errNotWindows }
+func (e *hypervEnv) qemuStop(ctx context.Context) error   { return errNotWindows }
+func (e *hypervEnv) qemuDelete(ctx context.Context) error { return errNotWindows }
 func (e *hypervEnv) qemuDesktop(ctx context.Context) (io.ReadWriteCloser, error) {
 	return nil, errNotWindows
 }
 func (e *hypervEnv) qemuScreenshot(ctx context.Context, width int) ([]byte, error) {
 	return nil, errNotWindows
 }
-func (e *hypervEnv) qemuRunning() bool { return false }

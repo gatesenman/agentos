@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net"
@@ -23,6 +24,7 @@ import (
 type presetView struct {
 	ID        string         `json:"id"`
 	Provider  string         `json:"provider"`
+	Category  string         `json:"category"`
 	Name      string         `json:"name"`
 	BaseName  string         `json:"base_name"`
 	Config    map[string]any `json:"config"`
@@ -114,7 +116,7 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 		byID[p.ID] = p
 		t.Logf("preset %-16s %-15s available=%v %s", p.ID, p.Provider, p.Available, p.Reason)
 	}
-	for _, id := range []string{"agentos-desktop", "agentos-remote", "docker-desktop", "docker-debian-desktop", "docker-ubuntu-server", "docker-debian", "docker-fedora", "docker-python", "docker-node", "ssh-local", "hyperv-ubuntu-2404", "hyperv-windows11", "hyperv-macos", "hyperv-fedora", "virtualbox"} {
+	for _, id := range []string{"agentos-desktop", "agentos-remote", "docker-desktop", "docker-debian-desktop", "docker-ubuntu-server", "docker-alpine", "docker-debian", "docker-fedora", "docker-python", "docker-node", "ssh-local", "ssh-remote", "hyperv-ubuntu-2404", "hyperv-windows11", "hyperv-macos", "hyperv-fedora", "virtualbox"} {
 		if _, ok := byID[id]; !ok {
 			t.Fatalf("missing preset %s", id)
 		}
@@ -123,6 +125,33 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 		if _, ok := byID[id]; ok {
 			t.Fatalf("tool-bundled preset %s must be removed from env-presets (use tool-presets)", id)
 		}
+	}
+	for _, id := range []string{"docker-webtop", "docker-webtop-debian", "docker-webtop-alpine", "docker-webtop-fedora"} {
+		if byID[id].Category != "desktop" {
+			t.Fatalf("missing desktop image preset %s: %+v", id, byID[id])
+		}
+	}
+	for _, id := range []string{"hyperv-ubuntu-preinstalled", "hyperv-ubuntu-2404", "hyperv-fedora", "hyperv-windows11", "macos-vm-ipsw"} {
+		p := byID[id]
+		if p.Category != "system" || p.Config["disk_image_path"] != nil || p.Config["iso_path"] != nil ||
+			p.Config["template"] != nil || (id == "macos-vm-ipsw" && p.Config["ipsw_path"] != "latest") {
+			t.Fatalf("automatic system preset requires manual input: %s %+v", id, p)
+		}
+	}
+	for _, id := range []string{"hyperv-import-disk", "hyperv-windows11-import-disk", "hyperv-windows10-import-disk", "macos-vm-template"} {
+		if byID[id].Category != "import" {
+			t.Fatalf("missing import preset %s: %+v", id, byID[id])
+		}
+	}
+	for _, id := range []string{"docker-agent-zero", "docker-flowise"} {
+		p := byID[id]
+		if p.Category != "agent" || p.Config["native_command"] != true || p.Config["service_port"] == nil ||
+			p.Config["data_dirs"] == nil || p.Config["volumes"] != nil {
+			t.Fatalf("agent workspace preset does not launch with independent data: %s %+v", id, p)
+		}
+	}
+	if cfg := byID["hyperv-windows11-import-disk"].Config; cfg["guest_os"] != "windows-11" || cfg["disk_image_path"] != "" {
+		t.Fatalf("Windows desktop import must ask for a disk: %+v", cfg)
 	}
 	for _, id := range []string{"hyperv-macos", "virtualbox"} {
 		if byID[id].Available {
@@ -139,6 +168,18 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 
 	if !byID["ssh-local"].Available || byID["ssh-local"].Config["private_key_path"] != "~/.ssh/id_ed25519" {
 		t.Fatalf("ssh-local: %+v", byID["ssh-local"])
+	}
+	var engine struct {
+		Available bool `json:"available"`
+	}
+	if code := h.do("GET", "/settings/docker-engine", nil, &engine); code != 200 || engine.Available != byID["docker-alpine"].Available {
+		t.Fatalf("Docker engine status: %d %+v", code, engine)
+	}
+	if byID["docker-alpine"].Config["image"] != "alpine:3.23" {
+		t.Fatalf("Alpine image: %+v", byID["docker-alpine"])
+	}
+	if !byID["ssh-remote"].Available || byID["ssh-remote"].Config["host"] != "" {
+		t.Fatalf("ssh-remote: %+v", byID["ssh-remote"])
 	}
 
 	create := func(id string) envView {
@@ -192,6 +233,25 @@ func TestEnvPresetsZeroInput(t *testing.T) {
 	// ssh-local against the in-process sshd
 	s := waitRunning(create("ssh-local"), 30*time.Second)
 	h.do("DELETE", "/envs/"+s.ID, nil, nil)
+
+	if code := h.do("POST", "/envs", map[string]any{"preset": "ssh-remote"}, nil); code != 400 {
+		t.Fatalf("remote SSH preset without an address: %d", code)
+	}
+	host, portText, err := net.SplitHostPort(server.PresetSSHAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remote envView
+	if code := h.do("POST", "/envs", map[string]any{
+		"preset": "ssh-remote",
+		"config": map[string]any{"host": host, "port": json.Number(portText), "user": "remote", "private_key_path": "~/.ssh/id_ed25519"},
+	}, &remote); code != 201 {
+		t.Fatalf("create remote SSH environment: %d", code)
+	}
+	remote = waitRunning(remote, 30*time.Second)
+	if code := h.do("DELETE", "/envs/"+remote.ID, nil, nil); code != 204 {
+		t.Fatalf("delete remote SSH environment: %d", code)
+	}
 
 	// docker presets (only when a docker daemon is available)
 	if !byID["docker-python"].Available {

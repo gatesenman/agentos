@@ -28,6 +28,32 @@ type mockEngine struct {
 	execs   map[string][]string
 }
 
+func TestNativeImageCreateBody(t *testing.T) {
+	c := Config{
+		Image: "test:1", NativeCommand: true, Args: []string{"--serve"},
+		ServicePort: 8888, Ports: []string{"0.0.0.0:8888:8888"},
+		DataDirs: []string{"/data"}, ShmMB: 1024,
+	}
+	body := c.createBody("test", nil)
+	if _, overridden := body["Entrypoint"]; overridden {
+		t.Fatal("native image entrypoint overridden")
+	}
+	if args := body["Cmd"].([]string); len(args) != 1 || args[0] != "--serve" {
+		t.Fatalf("image args: %v", args)
+	}
+	hc := body["HostConfig"].(map[string]any)
+	port := hc["PortBindings"].(map[string][]map[string]string)["8888/tcp"]
+	if len(port) != 1 || port[0]["HostIp"] != "127.0.0.1" || port[0]["HostPort"] != "" {
+		t.Fatalf("expected a dynamic loopback-only port: %v", port)
+	}
+	if hc["Init"] != false || hc["ShmSize"] != int64(1<<30) {
+		t.Fatalf("native init or shared memory misconfigured: %v", hc)
+	}
+	if _, ok := body["Volumes"].(map[string]struct{})["/data"]; !ok {
+		t.Fatal("missing container-owned data volume")
+	}
+}
+
 func frame(stream byte, s string) []byte {
 	h := make([]byte, 8)
 	h[0] = stream

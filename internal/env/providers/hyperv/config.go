@@ -19,6 +19,7 @@ const Type = "hyperv"
 // Guest OS identifiers persisted in config.guest_os.
 const (
 	GuestUbuntu2404 = "ubuntu-24.04"
+	GuestWindows10  = "windows-10"
 	GuestWindows11  = "windows-11"
 	GuestFedora     = "fedora-workstation"
 	GuestMacOS      = "macos" // never creatable on Windows (CapMacGuest=false)
@@ -31,10 +32,8 @@ const (
 	UbuntuDesktopISOURL    = "https://releases.ubuntu.com/24.04.5.1/ubuntu-24.04.5.1-desktop-amd64.iso"
 	UbuntuDesktopISOName   = "ubuntu-24.04.5.1-desktop-amd64.iso"
 	UbuntuDesktopISOSHA256 = "4da4a0c9035da8e68a59a838674f403f0a54472c78a83b4fb7f78d03588f85a7"
-	// Fedora 44 Everything netinst + kickstart (OEMDRV) installs full
-	// Workstation GNOME (@^workstation-product-environment). Live ISO cannot
-	// be kickstarted; netinst still yields the same polished desktop out of box,
-	// with AgentOS forcing Xorg + x11vnc for the embedded desktop tab.
+	// Fedora 44 Everything netinst installs the official Xfce package group
+	// via kickstart (OEMDRV). Xfce provides the X11 session used by x11vnc.
 	FedoraRelease            = 44
 	FedoraWorkstationISOURL  = "https://download.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/iso/Fedora-Everything-netinst-x86_64-44-1.7.iso"
 	FedoraWorkstationISOName = "Fedora-Everything-netinst-x86_64-44-1.7.iso"
@@ -87,25 +86,27 @@ func CapMacGuestHost() bool { return runtime.GOOS == "darwin" }
 
 // Config is Record.Config. Fields written back by Create are marked readOnly in schema.
 type Config struct {
-	GuestOS      string `json:"guest_os,omitempty"`   // ubuntu-24.04 | windows-11 | fedora-workstation | macos | custom
-	VMName       string `json:"vm_name,omitempty"`    // Hyper-V VM name (default agentos-<env name>)
-	VMID         string `json:"vm_id,omitempty"`      // Hyper-V VmId GUID (written by Create)
-	VHDPath      string `json:"vhd_path,omitempty"`   // written by Create
-	ISOPath      string `json:"iso_path,omitempty"`   // user-provided or downloaded
-	ISOURL       string `json:"iso_url,omitempty"`    // optional download URL
-	StoreRoot    string `json:"store_root,omitempty"` // default D:\AgentOS-VMs or %LOCALAPPDATA%\AgentOS\vms
-	CPUs         int    `json:"cpus,omitempty"`
-	MemoryMB     int    `json:"memory_mb,omitempty"`
-	DiskGB       int    `json:"disk_gb,omitempty"`
-	Generation   int    `json:"generation,omitempty"` // 2 recommended
-	SwitchName   string `json:"switch_name,omitempty"`
-	SecureBoot   string `json:"secure_boot,omitempty"`   // on | off | auto (auto: off for Linux, on for Windows)
-	EnableVNC    bool   `json:"enable_vnc,omitempty"`    // guest VNC for the desktop tab
-	VNCPort      int    `json:"vnc_port,omitempty"`      // guest VNC (default 5900, guest loopback via SSH tunnel)
-	RDPPort      int    `json:"rdp_port,omitempty"`      // guest RDP (default 3389)
-	GuestAddress string `json:"guest_address,omitempty"` // last known IP (written by Create)
-	NeedsISO     bool   `json:"needs_iso,omitempty"`     // true when the install ISO must be picked manually
-	Notes        string `json:"notes,omitempty"`         // next-step tip for UI (zh)
+	GuestOS       string `json:"guest_os,omitempty"` // ubuntu-24.04 | windows-11 | fedora-workstation | macos | custom
+	VMName        string `json:"vm_name,omitempty"`  // Hyper-V VM name (default agentos-<env name>)
+	VMID          string `json:"vm_id,omitempty"`    // Hyper-V VmId GUID (written by Create)
+	VHDPath       string `json:"vhd_path,omitempty"` // written by Create
+	ISOPath       string `json:"iso_path,omitempty"` // user-provided or downloaded
+	ISOURL        string `json:"iso_url,omitempty"`  // optional download URL
+	DiskImage     string `json:"disk_image,omitempty"`
+	DiskImagePath string `json:"disk_image_path,omitempty"`
+	StoreRoot     string `json:"store_root,omitempty"` // default D:\AgentOS-VMs or %LOCALAPPDATA%\AgentOS\vms
+	CPUs          int    `json:"cpus,omitempty"`
+	MemoryMB      int    `json:"memory_mb,omitempty"`
+	DiskGB        int    `json:"disk_gb,omitempty"`
+	Generation    int    `json:"generation,omitempty"` // 2 recommended
+	SwitchName    string `json:"switch_name,omitempty"`
+	SecureBoot    string `json:"secure_boot,omitempty"`   // on | off | auto (auto: off for Linux, on for Windows)
+	EnableVNC     bool   `json:"enable_vnc,omitempty"`    // guest VNC for the desktop tab
+	VNCPort       int    `json:"vnc_port,omitempty"`      // guest VNC (default 5900, guest loopback via SSH tunnel)
+	RDPPort       int    `json:"rdp_port,omitempty"`      // guest RDP (default 3389)
+	GuestAddress  string `json:"guest_address,omitempty"` // last known IP (written by Create)
+	NeedsISO      bool   `json:"needs_iso,omitempty"`     // true when the install ISO must be picked manually
+	Notes         string `json:"notes,omitempty"`         // next-step tip for UI (zh)
 
 	// 0.1.5 zero-touch install
 	Unattended     *bool  `json:"unattended,omitempty"`       // default true: answer file + guest setup
@@ -127,8 +128,7 @@ type Config struct {
 	Backend     string `json:"backend,omitempty"`
 	SSHHostPort int    `json:"ssh_host_port,omitempty"` // QEMU user-net hostfwd localhost port (guest :22)
 	QEMUVNCPort int    `json:"qemu_vnc_port,omitempty"` // host TCP port for QEMU -vnc (5900+display)
-	WSLDistro   string `json:"wsl_distro,omitempty"`    // default AgentOS-E2E
-	QEMURuntime string `json:"qemu_runtime,omitempty"` // WSL Linux dir for AF_UNIX sockets (/var/tmp/agentos/<id>)
+	WSLDistro   string `json:"wsl_distro,omitempty"`    // saved WSL distro for QEMU lifecycle operations
 }
 
 // Backend identifiers persisted in config.backend.
@@ -141,7 +141,6 @@ func (c Config) usingQEMU() bool {
 	return c.Backend == BackendQEMUWSL
 }
 
-
 // Phases of a zero-touch install.
 const (
 	PhaseDownload  = "download"
@@ -152,6 +151,9 @@ const (
 )
 
 func (c Config) unattended() bool {
+	if c.usesDiskImage() {
+		return false
+	}
 	if c.Unattended != nil {
 		return *c.Unattended
 	}
@@ -167,25 +169,27 @@ func (c Config) hasGuestAccess() bool {
 	return c.unattended() && c.SSHPrivateKey != "" && c.GuestUser != ""
 }
 
-func (c Config) isWindows() bool { return c.GuestOS == GuestWindows11 }
+func (c Config) isWindows() bool { return c.GuestOS == GuestWindows10 || c.GuestOS == GuestWindows11 }
 
 func (c Config) zh() bool { return !strings.HasPrefix(strings.ToLower(c.Language), "en") }
 
 const schema = `{
   "type": "object",
   "properties": {
-    "guest_os": {"type": "string", "title": "客户机系统", "enum": ["ubuntu-24.04", "windows-11", "fedora-workstation", "custom"], "default": "ubuntu-24.04",
+    "guest_os": {"type": "string", "title": "客户机系统", "enum": ["ubuntu-24.04", "windows-11", "windows-10", "fedora-workstation", "custom"], "default": "ubuntu-24.04",
       "description": "预设客户机类型。macOS 不可在 Windows 宿主上正版运行。"},
     "cpus": {"type": "integer", "title": "vCPU", "minimum": 1, "maximum": 32, "default": 8, "description": "推荐 8（本机 i9 级）"},
     "memory_mb": {"type": "integer", "title": "内存 (MB)", "minimum": 2048, "maximum": 65536, "default": 16384, "description": "推荐 16384"},
     "disk_gb": {"type": "integer", "title": "磁盘 (GB)", "minimum": 20, "maximum": 500, "default": 80},
     "iso_path": {"type": "string", "title": "ISO 路径（高级）", "default": "", "description": "留空则应用内自动下载官方镜像（推荐）；仅当本机已有 ISO 时填写路径作为回退，不会跳转浏览器"},
     "iso_url": {"x-advanced": true, "type": "string", "title": "ISO 下载地址", "default": ""},
+    "disk_image": {"x-advanced": true, "type": "string", "title": "预装系统盘", "enum": ["", "ubuntu-24.04-desktop"], "default": "", "description": "选择 Ubuntu 官方预装盘会下载并校验磁盘，跳过 ISO 安装"},
+    "disk_image_path": {"type": "string", "title": "现有虚拟磁盘路径", "default": "", "description": "填写管理端的绝对路径。支持 VHDX，WSL QEMU 也支持 QCOW2。创建时从副本启动"},
     "store_root": {"x-advanced": true, "type": "string", "title": "虚拟机存储根目录", "default": "", "description": "默认优先 D:\\AgentOS-VMs，否则 %LOCALAPPDATA%\\AgentOS\\vms"},
     "switch_name": {"x-advanced": true, "type": "string", "title": "虚拟交换机", "default": "", "description": "留空自动选用 Default Switch / 第一个外部交换机"},
     "generation": {"x-advanced": true, "type": "integer", "title": "代数", "enum": [1, 2], "default": 2},
-    "secure_boot": {"x-advanced": true, "type": "string", "title": "安全启动", "enum": ["auto", "on", "off"], "default": "auto", "description": "Linux 预设默认关闭；Windows 默认开启（并启用虚拟 TPM）"},
-    "enable_vnc": {"x-advanced": true, "type": "boolean", "title": "期望客户机 VNC", "default": true, "description": "Ubuntu / Fedora / Windows 自动安装 VNC（仅客户机本地监听，经 SSH 隧道接入桌面页签；Fedora 强制 GNOME on Xorg）"},
+    "secure_boot": {"x-advanced": true, "type": "string", "title": "安全启动", "enum": ["auto", "on", "off"], "default": "auto", "description": "Linux 预设默认关闭；Windows 默认开启，Windows 11 同时启用虚拟 TPM"},
+    "enable_vnc": {"x-advanced": true, "type": "boolean", "title": "期望客户机 VNC", "default": true, "description": "Ubuntu / Fedora / Windows 自动安装 VNC（仅客户机本地监听，经 SSH 隧道接入桌面页签）"},
     "vnc_port": {"x-advanced": true, "type": "integer", "title": "客户机 VNC 端口", "default": 5900},
     "rdp_port": {"x-advanced": true, "type": "integer", "title": "客户机 RDP 端口", "default": 3389},
     "unattended": {"x-advanced": true, "type": "boolean", "title": "全自动安装", "default": true, "description": "自动应答安装系统、创建账户、配置 SSH 与远程桌面；关闭则只创建空虚拟机并挂载 ISO"},
@@ -208,7 +212,9 @@ const schema = `{
     "notes": {"type": "string", "title": "提示", "readOnly": true},
     "backend": {"type": "string", "title": "后端", "readOnly": true, "description": "hyperv 或 qemu-wsl（经 WSL QEMU 回退）"},
     "ssh_host_port": {"type": "integer", "title": "本机 SSH 转发端口", "readOnly": true},
-    "qemu_vnc_port": {"type": "integer", "title": "QEMU VNC 端口", "readOnly": true}
+    "qemu_vnc_port": {"type": "integer", "title": "QEMU VNC 端口", "readOnly": true},
+    "wsl_distro": {"type": "string", "title": "WSL 发行版", "readOnly": true},
+    "qemu_runtime": {"type": "string", "title": "QEMU 运行目录", "readOnly": true}
   }
 }`
 
@@ -235,7 +241,7 @@ func (c *Config) applyDefaults() {
 	}
 	if c.DiskGB <= 0 {
 		switch c.GuestOS {
-		case GuestWindows11:
+		case GuestWindows10, GuestWindows11:
 			c.DiskGB = DefaultDiskGBWindows
 		default:
 			c.DiskGB = DefaultDiskGBUbuntu
@@ -259,7 +265,7 @@ func (c *Config) applyDefaults() {
 	if c.Language == "" {
 		c.Language = "zh-CN"
 	}
-	if c.ISOURL == "" {
+	if c.ISOURL == "" && !c.usesDiskImage() {
 		switch c.GuestOS {
 		case GuestUbuntu2404:
 			c.ISOURL = UbuntuDesktopISOURL
@@ -277,7 +283,7 @@ func (c *Config) applyDefaults() {
 	if c.GuestOS == GuestFedora && strings.Contains(c.ISOURL, "/releases/42/Workstation/") {
 		c.ISOURL = FedoraWorkstationISOURL
 	}
-	if !c.EnableVNC && (c.GuestOS == GuestUbuntu2404 || c.GuestOS == GuestFedora || (c.GuestOS == GuestWindows11 && c.unattended())) {
+	if !c.usesDiskImage() && !c.EnableVNC && (c.GuestOS == GuestUbuntu2404 || c.GuestOS == GuestFedora || (c.GuestOS == GuestWindows11 && c.unattended())) {
 		c.EnableVNC = true // Ubuntu/Fedora: guest x11vnc on Xorg; Windows: TightVNC
 	}
 	if c.GuestUser == "" {
@@ -286,6 +292,12 @@ func (c *Config) applyDefaults() {
 }
 
 func (c Config) validate() error {
+	if err := c.validateDiskImage(); err != nil {
+		return err
+	}
+	if c.GuestOS == GuestWindows10 && c.DiskImagePath == "" {
+		return errors.New("Windows 10 需要已有系统盘 / Windows 10 requires an existing system disk")
+	}
 	if c.GuestOS == GuestMacOS {
 		return errors.New("hyperv: macOS 虚拟机需 Apple 主机（Apple Silicon / macOS 宿主）；当前 Windows 主机无法正版运行")
 	}
@@ -305,7 +317,7 @@ func (c Config) validate() error {
 		return errors.New("hyperv: generation 只能是 1 或 2")
 	}
 	switch c.GuestOS {
-	case GuestUbuntu2404, GuestWindows11, GuestFedora, GuestCustom, "":
+	case GuestUbuntu2404, GuestWindows10, GuestWindows11, GuestFedora, GuestCustom, "":
 	default:
 		return fmt.Errorf("hyperv: 未知 guest_os %q", c.GuestOS)
 	}

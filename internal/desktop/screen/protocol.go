@@ -201,7 +201,7 @@ func ParseClientMsg(b []byte) (ClientMsg, error) {
 			return m, fmt.Errorf("bad mouse message: %w", err)
 		}
 		switch e.Action {
-		case "move", "down", "up", "wheel":
+		case "move", "down", "up", "wheel", "cancel":
 		default:
 			return m, fmt.Errorf("bad mouse action %q", e.Action)
 		}
@@ -251,7 +251,6 @@ func ParseClientMsg(b []byte) (ClientMsg, error) {
 	}
 	return m, nil
 }
-
 
 // CapScaleForSize lowers Scale so width*height*scale^2 stays within MaxEncodePixels.
 // Call after the display size is known (and again when Display changes).

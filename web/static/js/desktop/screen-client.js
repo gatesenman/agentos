@@ -255,14 +255,15 @@ export class ScreenClient {
   _releaseAll() {
     for (const code of this._pressed) this._send({ type: 'key', action: 'up', code, key: '' });
     this._pressed.clear();
-    for (const b of this._buttons) this._send({ type: 'mouse', action: 'up', x: this._lastPos?.x || 0, y: this._lastPos?.y || 0, button: b });
+    const action = this.opts.gestures ? 'cancel' : 'up';
+    for (const b of this._buttons) this._send({ type: 'mouse', action, x: this._lastPos?.x || 0, y: this._lastPos?.y || 0, button: b });
     this._buttons.clear();
   }
 
   _bindInput(c) {
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('pointermove', (e) => {
-      if (!this._inputAllowed()) return;
+      if (!this._inputAllowed() || (this.opts.gestures && !e.isPrimary)) return;
       this._lastPos = this._remotePos(e);
       if (this._moveQueued) return; // coalesce to one move per animation frame
       this._moveQueued = requestAnimationFrame(() => {
@@ -272,7 +273,7 @@ export class ScreenClient {
     });
     c.addEventListener('pointerdown', (e) => {
       this.focus();
-      if (!this._inputAllowed()) return;
+      if (!this._inputAllowed() || (this.opts.gestures && !e.isPrimary)) return;
       e.preventDefault();
       c.setPointerCapture?.(e.pointerId);
       this._lastPos = this._remotePos(e);
@@ -280,11 +281,14 @@ export class ScreenClient {
       this._send({ type: 'mouse', action: 'down', ...this._lastPos, button: e.button });
     });
     c.addEventListener('pointerup', (e) => {
-      if (!this._inputAllowed()) return;
+      if (!this._inputAllowed() || (this.opts.gestures && !e.isPrimary)) return;
       e.preventDefault();
       this._lastPos = this._remotePos(e);
       this._buttons.delete(e.button);
       this._send({ type: 'mouse', action: 'up', ...this._lastPos, button: e.button });
+    });
+    c.addEventListener('pointercancel', (e) => {
+      if (!this.opts.gestures || e.isPrimary) this._releaseAll();
     });
     c.addEventListener('wheel', (e) => {
       if (!this._inputAllowed()) return;

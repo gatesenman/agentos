@@ -62,7 +62,7 @@ Node → browser:
 - When the screen is unchanged a keyframe is still re-sent every `keyframe_ms` (default 500).
 
 Browser → node (text JSON):
-- `{"type":"mouse","action":"move|down|up|wheel","x":123,"y":456,"button":0|1|2,"dx":0,"dy":-120}` — x/y in remote pixels.
+- `{"type":"mouse","action":"move|down|up|wheel|cancel","x":123,"y":456,"button":0|1|2,"dx":0,"dy":-120}` — x/y in remote pixels. Cancel discards a pending touch gesture or releases a pressed mouse button.
 - `{"type":"key","action":"down|up","code":"KeyA","key":"a"}` — `code` = DOM `KeyboardEvent.code`.
 - `{"type":"text","text":"你好"}` — unicode text injection.
 - `{"type":"config","fps":10,"quality":70,"scale":1.0,"display":0,"keyframe_ms":500}` — all fields optional, clamped

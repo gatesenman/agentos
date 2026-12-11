@@ -85,6 +85,8 @@ func (s *Server) Handler() http.Handler {
 	s.stacksH = s.routesStacks(mux, authed, stacks.Deps{Open: s.openEnv, Log: s.envLog, Done: s.onStackInstalled, AfterDetect: s.afterStackDetect}) // handlers_stacks.go (E)
 	s.routesPresets(mux, authed)                                                                                   // presets.go
 
+	s.routesVMStorage(mux, authed)
+
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})

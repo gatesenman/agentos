@@ -327,6 +327,10 @@ textarea{font-family:var(--mono);font-size:12px;resize:vertical;line-height:18px
 .srow .ctl{display:flex;align-items:center;gap:8px}
 .srow.exp{flex-wrap:wrap}.srow.exp>.pw-form{flex-basis:100%;display:grid;grid-template-columns:repeat(3,1fr) auto;gap:8px;padding-left:36px}
 .srow.exp>.pw-form .err-msg{grid-column:1/-1}
+.srow.exp>.vm-storage-form{flex-basis:100%;min-width:0;padding-left:36px}
+.vm-storage-form .row{flex-wrap:nowrap}
+.vm-storage-form input{min-width:0}
+.vm-storage-form .err-msg{color:var(--err);font-size:12px}
 .kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px 16px;font-size:13px;align-items:center}
 .kv>div:nth-child(odd){color:var(--text2)}.kv>div:nth-child(even){word-break:break-all;user-select:text;min-width:0}
 .metric-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:12px}

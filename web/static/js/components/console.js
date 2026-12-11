@@ -8,6 +8,7 @@ import { h, icon, toast } from '../util.js';
 import { t } from '../i18n.js';
 import { hasCap } from '../store.js';
 import { logo } from './logos.js';
+import { api } from '../api.js';
 
 const enc = encodeURIComponent;
 const QUAL = { high: { vnc: 'high', screen: 85 }, mid: { vnc: 'mid', screen: 60 }, low: { vnc: 'low', screen: 35 } };
@@ -18,6 +19,18 @@ const KEYS = [
 
 export async function mountConsole(container, env, { popout = false, wide = null, onWide = null } = {}) {
   const mod = await import('../pages/desktop.js');
+  const android = env.provider === 'android' || env.provider === 'android-avd';
+  const iossim = env.provider === 'iossim';
+  const mobile = android || iossim;
+  const keys = android ? [
+    ['android-back', t('con.androidBack'), ['Escape']],
+    ['android-home', t('con.androidHome'), ['Home']],
+    ['android-recent', t('con.androidRecent'), ['F2']],
+  ] : iossim ? [
+    ['ios-home', t('con.iosHome'), ['Home']],
+    ['ios-lock', t('con.iosLock'), ['F2']],
+    ['ios-shake', t('con.iosShake'), ['F3']],
+  ] : KEYS;
   const kinds = [['vnc', 'desktop.vnc', 'VNC'], ['screen', 'desktop.screen', t('desk.screen')]].filter(([, c]) => hasCap(env, c));
   const pref = JSON.parse(localStorage.getItem('agentos.console') || '{}');
   const key = 'agentos.desktop.kind.env.' + env.id;
@@ -31,7 +44,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
   let client = null, state = 'idle', msg = '', info = {}, destroyed = false, everConnected = false;
   // Safer screen-stream defaults: full-res @ 8fps JPEG + WebView2 OOM'd nested QEMU (~4 GiB).
   const screenStreamOpts = () => {
-    const o = { toolbar: false, overlay: false, fit: scale === 'fit', viewOnly, quality: QUAL[quality].screen, autoReconnect: false };
+    const o = { toolbar: false, overlay: false, fit: scale === 'fit', viewOnly, quality: QUAL[quality].screen, autoReconnect: false, gestures: mobile };
     if (lowMem()) { o.fps = 4; o.scale = 0.5; o.quality = Math.min(o.quality, 40); }
     else { o.fps = 6; o.scale = 0.75; }
     return o;
@@ -61,17 +74,21 @@ export async function mountConsole(container, env, { popout = false, wide = null
   }, { 'data-act': 'pin', class: pinState ? 'on' : '' });
   const bWide = onWide ? tb(wide?.() ? 'fullexit' : 'fit', t('con.wide'), () => { const v = !wide?.(); onWide(v); bWide.classList.toggle('on', v); bWide.replaceChildren(icon(v ? 'left' : 'right')); }, { 'data-act': 'wide' }) : null;
   const bPop = popout ? null : tb('popout', t('con.popout'), () => openPopout(env), { 'data-act': 'popout' });
+  const bSimulator = iossim ? tb('desktop', t('con.openSimulator'), async () => {
+    try { await api('POST', `/envs/${enc(env.id)}/open`, { kind: 'console' }); }
+    catch (err) { toast(err.message, true); }
+  }, { 'data-act': 'open-simulator' }) : null;
   const bConn = tb('power', t('con.disconnect'), () => (live() ? disconnect() : connect()), { 'data-act': 'connect' });
   const bar = h('div', { class: 'ctb', role: 'toolbar', 'aria-label': t('tab.desktop') }, cst,
     kinds.length > 1 ? [h('span', { class: 'sep' }), seg] : null, h('span', { class: 'sep' }),
-    bFit, bReal, qSel, h('span', { class: 'sep' }), bCad, bKeys, bClip, bView, h('span', { class: 'sep' }), bPin, bWide, bFull, bPop, bConn);
+    bFit, bReal, qSel, h('span', { class: 'sep' }), mobile ? null : bCad, bKeys, bClip, bView, h('span', { class: 'sep' }), bPin, bWide, bFull, bPop, bSimulator, bConn);
   const clipTa = h('textarea', { class: 'mono', placeholder: t('con.clipPh') });
   const clipFly = h('div', { class: 'cfly', hidden: true, 'data-fly': 'clipboard' }, h('h4', {}, t('con.clipboard')), h('p', {}, t('con.clipHint')), clipTa,
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn sm accent', onclick: () => sendClip() }, icon('send'), t('con.clipSend')),
       h('button', { type: 'button', class: 'btn sm', title: t('con.typeHint'), onclick: () => typeClip() }, icon('keyboard'), t('con.type')), h('span', { class: 'sp' }),
       h('button', { type: 'button', class: 'btn sm', onclick: () => toggleFly(clipFly) }, t('common.close'))));
   const keysFly = h('div', { class: 'cfly', hidden: true, 'data-fly': 'keys' }, h('h4', {}, t('con.keys')),
-    h('div', { class: 'keys' }, KEYS.map(([id, label, codes]) => h('button', { type: 'button', class: 'btn sm', 'data-key': id, onclick: () => { sendKeys(id); toggleFly(keysFly); } }, label))));
+    h('div', { class: 'keys' }, keys.map(([id, label]) => h('button', { type: 'button', class: 'btn sm', 'data-key': id, onclick: () => { sendKeys(id); toggleFly(keysFly); } }, label))));
   const ov = h('div', { class: 'cov', 'data-testid': 'console-overlay' });
   const iRes = h('span', {}), iKind = h('span', {}), iStat = h('span', {}), iName = h('span', {});
   const strip = h('div', { class: 'cinfo' }, iName, iKind, iRes, h('span', { class: 'sp' }), iStat);
@@ -102,7 +119,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
   function sendKeys(id) {
     if (!client || state !== 'connected') return toast(t('con.notConnected'), true);
     if (viewOnly) return toast(t('con.viewOnlyOn'), true);
-    const k = KEYS.find((x) => x[0] === id); if (!k) return;
+    const k = keys.find((x) => x[0] === id); if (!k) return;
     if (id === 'ctrl-alt-del') client.sendCtrlAltDel?.();
     else if (kind === 'vnc') client.sendCombo?.(id);
     else client.sendKeys?.(k[2]);
@@ -160,7 +177,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
     const other = kinds.find(([k]) => k !== kind);
     ov.replaceChildren(h('div', { class: 'box' }, L, h('h3', {}, t(err ? 'con.failed' : 'con.ended')), h('p', {}, msg || (err ? failHint() : t('con.endedHint'))),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn accent', 'data-act': 'reconnect', onclick: () => connect() }, icon('refresh'), t('con.reconnect')),
-        other ? h('button', { type: 'button', class: 'btn', 'data-act': 'use-other', onclick: () => switchKind(other[0]) }, icon('screen'), t('con.useOther', { k: other[2] })) : null));
+        other ? h('button', { type: 'button', class: 'btn', 'data-act': 'use-other', onclick: () => switchKind(other[0]) }, icon('screen'), t('con.useOther', { k: other[2] })) : null)));
   }
   let vncFails = 0;
   function onState(s, m) {
@@ -197,6 +214,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
     const path = `${base}?kind=${kind}`;
     if (kind === 'vnc') {
       client = new spec.Client(host, path, { bare: true, onState: (s, m) => onState(s, m), onInfo: (x) => { Object.assign(info, x); syncBar(); }, onClipboard: (txt) => { clipTa.value = txt; } });
+      if (env.provider === 'macosvm') client.opts.getVNCCredentials = () => api('GET', `${base}/credentials`);
       client.setScale(scale); client.setQuality(QUAL[quality].vnc); client.setViewOnly(viewOnly);
     } else {
       client = new spec.Client(host, path, screenStreamOpts());
@@ -221,5 +239,3 @@ export async function mountConsole(container, env, { popout = false, wide = null
     destroy() { destroyed = true; clearTimeout(idleT); document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('visibilitychange', onVis); try { client?.disconnect(); } catch {} client = null; if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {}); },
   };
 }
-
-/

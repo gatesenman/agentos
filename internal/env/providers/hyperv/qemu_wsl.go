@@ -9,13 +9,20 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 )
 
-// DefaultWSLDistro is the Ubuntu-based distro used for the QEMU/KVM fallback.
+type qemuPortLookupKey struct{}
+
+// WithQEMUPortLookup lets the manager supply the ports held by other VMs,
+// including stopped environments whose ports do not appear in net.Listen.
+func WithQEMUPortLookup(ctx context.Context, lookup func(context.Context) (map[int]bool, error)) context.Context {
+	return context.WithValue(ctx, qemuPortLookupKey{}, lookup)
+}
+
+// DefaultWSLDistro is the legacy distro used by records without a saved WSL distro.
 const DefaultWSLDistro = "AgentOS-E2E"
 
-// detectQEMUWSL probes WSL2 + qemu-system-x86_64 in DefaultWSLDistro.
+// detectQEMUWSL probes installed WSL distros for qemu-system-x86_64.
 // On non-Windows hosts it always returns unavailable.
 func detectQEMUWSL(ctx context.Context) DetectResult {
 	if runtime.GOOS != "windows" {
@@ -32,8 +39,11 @@ func defaultDistro(c Config) string {
 }
 
 // allocHostPort finds a free TCP port on 127.0.0.1 in [lo, hi].
-func allocHostPort(lo, hi int) (int, error) {
+func allocHostPort(lo, hi int, reserved map[int]bool) (int, error) {
 	for p := lo; p <= hi; p++ {
+		if reserved[p] {
+			continue
+		}
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
 		if err != nil {
 			continue
@@ -47,6 +57,9 @@ func allocHostPort(lo, hi int) (int, error) {
 
 // winToWSL converts a Windows path (D:\foo) to a WSL mount path (/mnt/d/foo).
 func winToWSL(p string) string {
+	if p == "" {
+		return ""
+	}
 	p = filepath.Clean(p)
 	if len(p) >= 2 && p[1] == ':' {
 		drive := strings.ToLower(string(p[0]))
@@ -77,23 +90,6 @@ func qemuRuntimeDir(envID string) string {
 		safe = safe[:48]
 	}
 	return QEMURuntimeRoot + "/" + safe
-}
-
-func waitTCP(ctx context.Context, host string, port int, every time.Duration) error {
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	d := net.Dialer{Timeout: 3 * time.Second}
-	for {
-		cn, err := d.DialContext(ctx, "tcp", addr)
-		if err == nil {
-			cn.Close()
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(every):
-		}
-	}
 }
 
 // ensureDir creates dir with 0755.

@@ -93,6 +93,20 @@ func (e *dockerEnv) Status(ctx context.Context) (env.Status, error) {
 	if p := ins.hostPort("5900/tcp"); p > 0 {
 		st.Extra["vnc_port"] = strconv.Itoa(p)
 	}
+	if e.cfg.ServicePort > 0 && ins.State.Running && e.cl.remoteHost() == "" {
+		for _, binding := range ins.NetworkSettings.Ports[strconv.Itoa(e.cfg.ServicePort)+"/tcp"] {
+			port, err := strconv.Atoi(binding.HostPort)
+			if err != nil || port < 1 || port > 65535 || binding.HostIp != "127.0.0.1" {
+				continue
+			}
+			scheme := "http"
+			if e.cfg.ServiceHTTPS {
+				scheme = "https"
+			}
+			st.Extra["service_url"] = scheme + "://127.0.0.1:" + strconv.Itoa(port)
+			break
+		}
+	}
 	switch ins.State.Status {
 	case "running":
 		st.State = env.StateRunning

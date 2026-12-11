@@ -139,7 +139,18 @@ export class VncClient {
       this.updateSize(); rfb.focus();
     });
     rfb.addEventListener('disconnect', (e) => this.onDisconnect(rfb, e.detail.clean));
-    rfb.addEventListener('credentialsrequired', (e) => this.promptCredentials(rfb, e.detail.types || ['password']));
+    rfb.addEventListener('credentialsrequired', async (e) => {
+      const types = e.detail.types || ['password'];
+      if (this.opts.getVNCCredentials && types.length === 1 && types[0] === 'password') {
+        const creds = await this.opts.getVNCCredentials().catch(() => null);
+        if (this.rfb !== rfb) return;
+        if (creds?.password) {
+          rfb.sendCredentials(creds);
+          return;
+        }
+      }
+      this.promptCredentials(rfb, types);
+    });
     rfb.addEventListener('securityfailure', (e) => {
       this.creds = null;
       this.securityError = '认证失败' + (e.detail.reason ? '：' + e.detail.reason : '（密码错误？）');

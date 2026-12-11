@@ -176,7 +176,7 @@ export function schemaForm(schema, values = {}, { secretsSaved = false } = {}) {
   for (const [k, p] of Object.entries(props)) {
     const v = values?.[k] ?? p.default;
     if (p.readOnly) { // server-written fields (e.g. os_detected): hidden on create, shown read-only on edit
-      if (values?.[k] != null && values[k] !== '') el.append(h('div', { class: 'field' }, h('label', {}, p.title || k), h('input', { type: 'text', value: String(values[k]), disabled: true, readonly: true })));
+      if (!p['x-secret'] && p.format !== 'password' && values?.[k] != null && values[k] !== '') el.append(h('div', { class: 'field' }, h('label', {}, p.title || k), h('input', { type: 'text', value: String(values[k]), disabled: true, readonly: true })));
       continue;
     }
     const typ = Array.isArray(p.type) ? p.type[0] : p.type || (p.enum ? 'string' : 'string');

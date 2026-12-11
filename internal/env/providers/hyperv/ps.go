@@ -48,6 +48,7 @@ type DetectResult struct {
 	FallbackNote   string `json:"fallback_note,omitempty"`    // e.g. 经 WSL QEMU
 	CanRepairGroup bool   `json:"can_repair_group,omitempty"` // offer Hyper-V Administrators repair
 	HyperVOK       bool   `json:"hyperv_ok,omitempty"`        // true only when Hyper-V Start-VM path is usable
+	wslDistro      string // selected for new QEMU virtual machines
 }
 
 // Detect probes Hyper-V cmdlets. Safe on Linux (returns unavailable).
