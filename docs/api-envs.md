@@ -7,7 +7,7 @@ All under /api/v1, same auth as the rest (cookie/bearer). JSON errors as in api.
 - POST /providers/{type}/test  {config} -> {ok:true} | error
 
 ## Presets (machine = 虚拟电脑, 0.1.3+; local VMs 0.1.4+)
-- GET  /env-presets[?refresh=1]      -> [EnvPreset]  {id, provider, category (desktop|agentos|container|ai|ssh|vm), name, name_en, description, description_en,
+- GET  /env-presets[?refresh=1]      -> [EnvPreset]  {id, provider, category (desktop|mobile|agentos|container|ai|ssh|vm), name, name_en, description, description_en,
                                         icon, base_name, config, labels?, tags?, note?, available, reason?, help_url?}
   Each preset provisions an AgentOS instance, a Docker container, an SSH connection or a local VM. Webtop and the AI presets run software bundled in their Docker images.
   Availability is probed per provider (Docker: provider Test; 本机 SSH: TCP + key login; Hyper-V: Get-VM) and cached ~60 s; refresh=1 re-probes.
@@ -18,6 +18,7 @@ All under /api/v1, same auth as the rest (cookie/bearer). JSON errors as in api.
   **0.1.4 local VMs:** hyperv-ubuntu-2404, hyperv-windows11, hyperv-macos (always grey on Windows; alt_preset "ssh-mac"), hyperv-fedora;
   **0.1.5:** Hyper-V ISO presets support unattended installation; ssh-mac connects via SSH and Screen Sharing.
   hyperv-ubuntu-preinstalled boots a verified Ubuntu desktop VHDX from Canonical. hyperv-import-disk and hyperv-windows11-import-disk copy and boot an existing standalone VHDX (or QCOW2 on WSL/QEMU).
+  android-adb attaches an authorized phone, tablet or running Android Emulator. Supply `config.serial` from `adb devices`. Its availability check looks for ADB on the server host.
   EnvPreset may carry alt_preset (compliant alternative shown on an unavailable card).
   virtualbox still greyed (provider not shipped). See docs/local-vms.md.
   (Removed in 0.1.3: agentos-claude, docker-claude, docker-browser — use tool-presets / stacks instead.)
@@ -53,7 +54,7 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
          server->client: binary = output bytes (stdout+stderr merged when tty), text JSON {"type":"exit","code":N} | {"type":"error","message"}
          client->server: binary = stdin bytes, text JSON {"type":"resize","cols","rows"}
          default cmd when absent: user's shell (powershell.exe on Windows envs, /bin/sh -l else)
-- WS     /envs/{id}/desktop?kind=vnc|screen   -> raw relay, same framing as /nodes/{id}/desktop
+- WS     /envs/{id}/desktop?kind=vnc|screen   -> VNC bytes or the framed screen protocol from docs/protocol.md §5 (Android uses kind=screen)
 - GET    /envs/{id}/screenshot?w=800  -> image/png (0.1.5; providers implementing env.Screenshotter, e.g. hyperv — works while provisioning)
 - POST   /envs/{id}/open {"kind":"console"|"rdp"} -> 204 (0.1.5; opens a native viewer on the server host: vmconnect / mstsc)
 

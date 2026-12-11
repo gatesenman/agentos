@@ -1123,6 +1123,15 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 
 // ---- desktop ----
 
+type screenSocket struct{ *websocket.Conn }
+
+func (s screenSocket) WriteMessage(kind int, data []byte) error {
+	if err := s.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return err
+	}
+	return s.Conn.WriteMessage(kind, data)
+}
+
 func (s *Server) handleEnvDesktop(w http.ResponseWriter, r *http.Request, row store.EnvRow) {
 	kind := r.URL.Query().Get("kind")
 	if kind == "" {
@@ -1146,6 +1155,20 @@ func (s *Server) handleEnvDesktop(w http.ResponseWriter, r *http.Request, row st
 	h, err := s.envs.handle(r.Context(), row)
 	if err != nil {
 		envErr(w, err)
+		return
+	}
+	if local, ok := h.(env.ScreenServer); ok && kind == api.TunnelScreen {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		ws.SetReadLimit(64 * 1024)
+		params := make(map[string]string)
+		for key, values := range r.URL.Query() {
+			params[key] = values[0]
+		}
+		_ = local.ServeScreen(r.Context(), screenSocket{ws}, params)
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())

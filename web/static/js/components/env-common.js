@@ -3,8 +3,8 @@ import { h, icon, copyText, fmtBytes, fmtPct } from '../util.js';
 import { hostOf, store } from '../store.js';
 import { t, getLang } from '../i18n.js';
 
-export const GROUP_ORDER = ['Agent OS', '本机虚拟机', '容器', '虚拟机', '云沙箱'];
-const GROUP_EN = { 'Agent OS': 'Agent OS', '本机虚拟机': 'Local VMs', '容器': 'Containers', '虚拟机': 'SSH / remote VMs', '云沙箱': 'Cloud sandboxes' };
+export const GROUP_ORDER = ['Agent OS', '本机虚拟机', '容器', '虚拟机', '移动设备', '云沙箱'];
+const GROUP_EN = { 'Agent OS': 'Agent OS', '本机虚拟机': 'Local VMs', '容器': 'Containers', '虚拟机': 'SSH / remote VMs', '移动设备': 'Mobile devices', '云沙箱': 'Cloud sandboxes' };
 export const groupLabel = (g) => (getLang() === 'en' ? GROUP_EN[g] || g : g);
 export const KIND_ICON = { agentos: 'server', container: 'container', vm: 'vm', sandbox: 'cloud' };
 export const kindIcon = (k) => KIND_ICON[k] || 'env';

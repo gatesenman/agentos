@@ -16,6 +16,7 @@ import (
 	"github.com/agentos/agentos/internal/env"
 	"github.com/agentos/agentos/internal/env/providers/agentoslocal"
 	"github.com/agentos/agentos/internal/env/providers/agentosremote"
+	"github.com/agentos/agentos/internal/env/providers/android"
 	dockerprov "github.com/agentos/agentos/internal/env/providers/docker"
 	"github.com/agentos/agentos/internal/env/providers/hyperv"
 	sshprov "github.com/agentos/agentos/internal/env/providers/ssh"
@@ -31,7 +32,7 @@ import (
 type EnvPreset struct {
 	ID            string            `json:"id"`
 	Provider      string            `json:"provider"`
-	Category      string            `json:"category"` // desktop | agentos | container | ai | ssh | vm
+	Category      string            `json:"category"` // desktop | mobile | agentos | container | ai | ssh | vm
 	Name          string            `json:"name"`
 	NameEn        string            `json:"name_en"`
 	Description   string            `json:"description"`
@@ -146,6 +147,12 @@ func (s *Server) presetDefs() []EnvPreset {
 		webtopPreset("docker-webtop-debian", "Debian XFCE", "debian-xfce"),
 		webtopPreset("docker-webtop-alpine", "Alpine XFCE", "alpine-xfce"),
 		webtopPreset("docker-webtop-fedora", "Fedora KDE", "fedora-kde"),
+		{ID: "android-adb", Provider: android.Type, Category: "mobile", Icon: "desktop",
+			Name: "Android 真机或模拟器", NameEn: "Android device or emulator",
+			Description:   "为已授权的 Android 手机、平板或运行中的官方模拟器打开可操作的屏幕。",
+			DescriptionEn: "Open the interactive screen of an authorized Android phone, tablet, or running emulator.",
+			BaseName:      "Android", Config: rawJSON(map[string]any{"serial": ""}), Tags: []string{"Android", "ADB"},
+			HelpURL: "https://developer.android.com/tools/adb"},
 		{ID: "docker-python", Provider: "docker", Category: "container", Icon: "python",
 			Name: "Python 3.12 沙箱镜像", NameEn: "Python 3.12 sandbox image",
 			Description: "python:3.12-slim 隔离容器（镜像自带 Python，不另装 AI 工具）。", DescriptionEn: "Isolated python:3.12-slim container (image has Python; no extra tool install).",
@@ -375,6 +382,8 @@ func (s *Server) presetList(ctx context.Context, fresh bool) []EnvPreset {
 			continue
 		}
 		switch p.Provider {
+		case android.Type:
+			p.Available, p.Reason = android.Available()
 		case "docker":
 			p.Available, p.Reason = dockerOK, dockerWhy
 			if !dockerOK {
@@ -524,6 +533,8 @@ func (s *Server) applyProviderAvailability(ctx context.Context, pr *EnvPreset, f
 		return
 	}
 	switch pr.Provider {
+	case android.Type:
+		pr.Available, pr.Reason = android.Available()
 	case "docker":
 		pr.Available, pr.Reason = probeDocker(ctx, fresh)
 		if !pr.Available {

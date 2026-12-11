@@ -64,6 +64,10 @@ type Provider struct {
 	NewInjector func() (Injector, error) // may be nil → view-only
 	IsAvailable func() bool
 	Logf        func(format string, args ...any)
+	// DynamicBounds allows a single-display capturer to return a newly rotated
+	// frame. The client is told its dimensions before that frame is sent.
+	DynamicBounds bool
+	MaxFPS        int // optional provider-specific ceiling
 	// Now / clock hooks are only used by tests.
 	now func() time.Time
 }
@@ -112,6 +116,9 @@ type ctrlMsg struct {
 func (p *Provider) Serve(ctx context.Context, conn desktop.Conn, params map[string]string) error {
 	defer conn.Close()
 	cfg := ConfigFromParams(params)
+	if p.MaxFPS > 0 {
+		cfg.FPS = min(cfg.FPS, p.MaxFPS)
+	}
 
 	sendErr := func(msg string) {
 		b, _ := json.Marshal(ErrorMsg{Type: "error", Message: msg})
@@ -186,9 +193,9 @@ func (p *Provider) Serve(ctx context.Context, conn desktop.Conn, params map[stri
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		defer cancel()
 		in := newInputState(inj, &cur)
 		defer in.releaseAll()
+		defer cancel()
 		for {
 			mt, data, err := conn.ReadMessage()
 			if err != nil {
@@ -243,6 +250,9 @@ func (p *Provider) Serve(ctx context.Context, conn desktop.Conn, params map[stri
 			case c.cfg != nil:
 				old := cfg
 				cfg = c.cfg.Apply(cfg)
+				if p.MaxFPS > 0 {
+					cfg.FPS = min(cfg.FPS, p.MaxFPS)
+				}
 				if cfg.Display >= len(displays) {
 					if ds, err := capt.Displays(); err == nil && len(ds) > 0 {
 						displays = ds
@@ -278,7 +288,21 @@ func (p *Provider) Serve(ctx context.Context, conn desktop.Conn, params map[stri
 		case <-timer.C:
 			start := p.clock()
 			d := displays[cfg.Display]
-			frame, err := fs.next(capt, d, cfg, start)
+			img, err := capt.Capture(d)
+			if err == nil && p.DynamicBounds && img.Bounds() != d {
+				d = img.Bounds()
+				displays[cfg.Display] = d
+				cfg = CapScaleForSize(cfg, d.Dx(), d.Dy())
+				cur.Store(&d)
+				fs.force = true
+				if err := hello(); err != nil {
+					return nil
+				}
+			}
+			var frame []byte
+			if err == nil {
+				frame, err = fs.next(img, d, cfg, start)
+			}
 			if err != nil {
 				fs.failures++
 				if fs.failures == 1 || fs.failures%50 == 0 {
@@ -333,11 +357,7 @@ func newFrameStreamer() *frameStreamer {
 
 // next returns an encoded JPEG, or nil when the frame is unchanged and no
 // keyframe is due.
-func (f *frameStreamer) next(c Capturer, r image.Rectangle, cfg Config, now time.Time) ([]byte, error) {
-	img, err := c.Capture(r)
-	if err != nil {
-		return nil, err
-	}
+func (f *frameStreamer) next(img *image.RGBA, r image.Rectangle, cfg Config, now time.Time) ([]byte, error) {
 	h := maphash.Bytes(f.seed, img.Pix)
 	keyframeDue := now.Sub(f.lastSent) >= time.Duration(cfg.KeyframeMS)*time.Millisecond
 	if !f.force && h == f.lastHash && !keyframeDue && cfg == f.lastCfg && r == f.lastRect {
@@ -452,6 +472,14 @@ func (s *inputState) handle(m ClientMsg) error {
 		switch e.Action {
 		case "move":
 			return s.inj.MouseMove(x, y)
+		case "cancel":
+			if gesture, ok := s.inj.(interface{ CancelGesture() }); ok {
+				gesture.CancelGesture()
+			}
+			if s.buttons[e.Button] {
+				delete(s.buttons, e.Button)
+				return s.inj.MouseButton(x, y, e.Button, false)
+			}
 		case "down", "up":
 			down := e.Action == "down"
 			if down {
@@ -494,6 +522,9 @@ func (s *inputState) releaseAll() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if gesture, ok := s.inj.(interface{ CancelGesture() }); ok {
+		gesture.CancelGesture()
+	}
 	for code, def := range s.keys {
 		_ = s.inj.Key(def, false)
 		delete(s.keys, code)

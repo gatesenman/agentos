@@ -18,8 +18,16 @@ AgentOS 的「桌面镜像」用于启动后能操作完整图形界面的环境
 
 | 系统与版本 | 图形系统来源 | 接入要求 |
 | --- | --- | --- |
-| Android 14／15／16／17 | Google 官方 Android Emulator 系统镜像，可选 Pixel 手机、平板和折叠屏。需要 Play Store 时选带 Google Play 标识的配置。 [AVD 文档](https://developer.android.com/studio/run/managing-avds) | 远程鼠标／触控可用带 WebRTC 的 AOSP Cuttlefish，在有 KVM 的 Linux 宿主上运行。Android Emulator 的 Google Play 镜像和 Cuttlefish 的 AOSP 镜像各用其对应宿主。AgentOS 尚无移动端提供方。 [Cuttlefish](https://source.android.com/docs/devices/cuttlefish/get-started) · [浏览器串流](https://source.android.com/docs/devices/cuttlefish/webrtc) |
+| Android 14／15／16／17 | Google 官方 Android Emulator 系统镜像，可选 Pixel 手机、平板和折叠屏。需要 Play Store 时选带 Google Play 标识的配置。 [AVD 文档](https://developer.android.com/studio/run/managing-avds) | 在 AgentOS 中使用「移动设备 → Android 真机或模拟器」接入已启动的 AVD 或已授权的真机。AOSP Cuttlefish 也提供独立的浏览器串流，需要有 KVM 的 Linux 宿主。 [Cuttlefish](https://source.android.com/docs/devices/cuttlefish/get-started) · [浏览器串流](https://source.android.com/docs/devices/cuttlefish/webrtc) |
 | iOS／iPadOS 18、26 等 | 用兼容版本的 Xcode 下载对应 Simulator runtime，启动 iPhone 或 iPad 图形设备。 [Apple Simulator runtimes](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components) | 模拟器需要 Mac。需要 App Store 版应用、真机硬件或真实签名行为时，接入实体 iPhone／iPad 或受支持的真机云。AgentOS 尚无 iOS 提供方。 [Apple 真机和模拟器](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) |
+
+### 接入 Android
+
+1. 在运行 AgentOS 管理服务的电脑上安装 Android SDK Platform-Tools。让管理服务账户能从 `PATH`、`ANDROID_HOME` 或 Android Studio 的默认 SDK 目录找到 `adb`。 [ADB 文档](https://developer.android.com/tools/adb)
+2. 在 Android Studio 的设备管理器下载所需版本的系统镜像并启动 AVD，或用 USB 连接真机并在手机上同意调试授权。运行 `adb devices`，复制状态为 `device` 的设备序列号。
+3. 在 AgentOS 新建向导选择「移动设备 → Android 真机或模拟器」，填写序列号，创建后打开「桌面」。支持点击、拖动滑动、长按以及工具栏中的返回、主屏幕和最近应用。ASCII 文本可通过粘贴面板输入。
+
+模拟器的镜像下载、创建和开关机在 Android Studio 中完成。删除 AgentOS 环境记录只解除接入。
 
 ## 厂商公开的 Bot 电脑环境
 

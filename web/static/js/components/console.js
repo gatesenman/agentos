@@ -18,6 +18,12 @@ const KEYS = [
 
 export async function mountConsole(container, env, { popout = false, wide = null, onWide = null } = {}) {
   const mod = await import('../pages/desktop.js');
+  const android = env.provider === 'android';
+  const keys = android ? [
+    ['android-back', t('con.androidBack'), ['Escape']],
+    ['android-home', t('con.androidHome'), ['Home']],
+    ['android-recent', t('con.androidRecent'), ['F2']],
+  ] : KEYS;
   const kinds = [['vnc', 'desktop.vnc', 'VNC'], ['screen', 'desktop.screen', t('desk.screen')]].filter(([, c]) => hasCap(env, c));
   const pref = JSON.parse(localStorage.getItem('agentos.console') || '{}');
   const key = 'agentos.desktop.kind.env.' + env.id;
@@ -31,7 +37,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
   let client = null, state = 'idle', msg = '', info = {}, destroyed = false, everConnected = false;
   // Safer screen-stream defaults: full-res @ 8fps JPEG + WebView2 OOM'd nested QEMU (~4 GiB).
   const screenStreamOpts = () => {
-    const o = { toolbar: false, overlay: false, fit: scale === 'fit', viewOnly, quality: QUAL[quality].screen, autoReconnect: false };
+    const o = { toolbar: false, overlay: false, fit: scale === 'fit', viewOnly, quality: QUAL[quality].screen, autoReconnect: false, gestures: android };
     if (lowMem()) { o.fps = 4; o.scale = 0.5; o.quality = Math.min(o.quality, 40); }
     else { o.fps = 6; o.scale = 0.75; }
     return o;
@@ -64,14 +70,14 @@ export async function mountConsole(container, env, { popout = false, wide = null
   const bConn = tb('power', t('con.disconnect'), () => (live() ? disconnect() : connect()), { 'data-act': 'connect' });
   const bar = h('div', { class: 'ctb', role: 'toolbar', 'aria-label': t('tab.desktop') }, cst,
     kinds.length > 1 ? [h('span', { class: 'sep' }), seg] : null, h('span', { class: 'sep' }),
-    bFit, bReal, qSel, h('span', { class: 'sep' }), bCad, bKeys, bClip, bView, h('span', { class: 'sep' }), bPin, bWide, bFull, bPop, bConn);
+    bFit, bReal, qSel, h('span', { class: 'sep' }), android ? null : bCad, bKeys, bClip, bView, h('span', { class: 'sep' }), bPin, bWide, bFull, bPop, bConn);
   const clipTa = h('textarea', { class: 'mono', placeholder: t('con.clipPh') });
   const clipFly = h('div', { class: 'cfly', hidden: true, 'data-fly': 'clipboard' }, h('h4', {}, t('con.clipboard')), h('p', {}, t('con.clipHint')), clipTa,
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn sm accent', onclick: () => sendClip() }, icon('send'), t('con.clipSend')),
       h('button', { type: 'button', class: 'btn sm', title: t('con.typeHint'), onclick: () => typeClip() }, icon('keyboard'), t('con.type')), h('span', { class: 'sp' }),
       h('button', { type: 'button', class: 'btn sm', onclick: () => toggleFly(clipFly) }, t('common.close'))));
   const keysFly = h('div', { class: 'cfly', hidden: true, 'data-fly': 'keys' }, h('h4', {}, t('con.keys')),
-    h('div', { class: 'keys' }, KEYS.map(([id, label, codes]) => h('button', { type: 'button', class: 'btn sm', 'data-key': id, onclick: () => { sendKeys(id); toggleFly(keysFly); } }, label))));
+    h('div', { class: 'keys' }, keys.map(([id, label]) => h('button', { type: 'button', class: 'btn sm', 'data-key': id, onclick: () => { sendKeys(id); toggleFly(keysFly); } }, label))));
   const ov = h('div', { class: 'cov', 'data-testid': 'console-overlay' });
   const iRes = h('span', {}), iKind = h('span', {}), iStat = h('span', {}), iName = h('span', {});
   const strip = h('div', { class: 'cinfo' }, iName, iKind, iRes, h('span', { class: 'sp' }), iStat);
@@ -102,7 +108,7 @@ export async function mountConsole(container, env, { popout = false, wide = null
   function sendKeys(id) {
     if (!client || state !== 'connected') return toast(t('con.notConnected'), true);
     if (viewOnly) return toast(t('con.viewOnlyOn'), true);
-    const k = KEYS.find((x) => x[0] === id); if (!k) return;
+    const k = keys.find((x) => x[0] === id); if (!k) return;
     if (id === 'ctrl-alt-del') client.sendCtrlAltDel?.();
     else if (kind === 'vnc') client.sendCombo?.(id);
     else client.sendKeys?.(k[2]);

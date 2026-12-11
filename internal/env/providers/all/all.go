@@ -7,6 +7,7 @@ import (
 	_ "github.com/agentos/agentos/internal/env/bootstrap" // env.Installer for install-agentos
 	_ "github.com/agentos/agentos/internal/env/providers/agentoslocal"
 	_ "github.com/agentos/agentos/internal/env/providers/agentosremote"
+	_ "github.com/agentos/agentos/internal/env/providers/android"
 	_ "github.com/agentos/agentos/internal/env/providers/docker"
 	_ "github.com/agentos/agentos/internal/env/providers/hyperv"
 	_ "github.com/agentos/agentos/internal/env/providers/ssh"

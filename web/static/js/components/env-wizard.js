@@ -10,10 +10,11 @@ import { schemaForm, placeholder } from './ui.js';
 import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill } from './env-common.js';
 import { logo, illustration } from './logos.js';
 
-const CAT_ORDER = ['desktop', 'agentos', 'vm', 'ssh', 'ai', 'container'];
+const CAT_ORDER = ['desktop', 'mobile', 'agentos', 'vm', 'ssh', 'ai', 'container'];
 const isWin = /Win/i.test(navigator.userAgent) || navigator.platform === 'Win32';
 const presetName = (p) => (getLang() === 'en' && p.name_en) || p.name;
-const needsConfig = (p) => (p?.provider === 'ssh' && p.config?.host === '') || p?.config?.disk_image_path === '';
+const needsConfig = (p) => (p?.provider === 'ssh' && p.config?.host === '')
+  || p?.config?.disk_image_path === '' || (p?.provider === 'android' && p.config?.serial === '');
 const presetDesc = (p) => {
   // Windows-first copy for local Agent OS presets (host screen, not Xvfb).
   if (isWin && (p.id === 'agentos-desktop' || p.id === 'agentos-windows')) return t('wiz.presetWinLocal');
