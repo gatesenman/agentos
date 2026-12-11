@@ -121,6 +121,16 @@ func adbPath() (string, error) {
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 	}
+	for _, sdk := range sdkRoots() {
+		path := filepath.Join(sdk, "platform-tools", exe)
+		if found, err := exec.LookPath(path); err == nil {
+			return found, nil
+		}
+	}
+	return "", errors.New(installHint)
+}
+
+func sdkRoots() []string {
 	home, _ := os.UserHomeDir()
 	defaultSDK := filepath.Join(home, "Android", "Sdk")
 	if runtime.GOOS == "windows" {
@@ -128,16 +138,13 @@ func adbPath() (string, error) {
 	} else if runtime.GOOS == "darwin" {
 		defaultSDK = filepath.Join(home, "Library", "Android", "sdk")
 	}
+	var roots []string
 	for _, sdk := range []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT"), defaultSDK} {
-		if !filepath.IsAbs(sdk) {
-			continue
-		}
-		path := filepath.Join(sdk, "platform-tools", exe)
-		if found, err := exec.LookPath(path); err == nil {
-			return found, nil
+		if filepath.IsAbs(sdk) {
+			roots = append(roots, sdk)
 		}
 	}
-	return "", errors.New(installHint)
+	return roots
 }
 
 const maxFrameBytes = 24 << 20
@@ -155,10 +162,17 @@ func (b *outputBuffer) Write(p []byte) (int, error) {
 }
 
 func adbCommand(path string) func(context.Context, ...string) ([]byte, error) {
+	return adbCommandWithEnv(path, nil)
+}
+
+func adbCommandWithEnv(path string, overrides []string) func(context.Context, ...string) ([]byte, error) {
 	return func(ctx context.Context, args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, path, args...)
+		if len(overrides) > 0 {
+			cmd.Env = append(os.Environ(), overrides...)
+		}
 		stdout := outputBuffer{limit: maxFrameBytes}
 		stderr := outputBuffer{limit: 4096}
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -177,12 +191,16 @@ func adbCommand(path string) func(context.Context, ...string) ([]byte, error) {
 
 type device struct {
 	serial   string
+	target   []string
 	command  func(context.Context, ...string) ([]byte, error)
 	lifetime context.Context
 	close    context.CancelFunc
 }
 
 func (d *device) run(ctx context.Context, args ...string) ([]byte, error) {
+	if len(d.target) > 0 {
+		return d.command(ctx, append(append([]string(nil), d.target...), args...)...)
+	}
 	return d.command(ctx, append([]string{"-s", d.serial}, args...)...)
 }
 

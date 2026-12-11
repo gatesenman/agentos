@@ -147,6 +147,9 @@ func (s *Server) presetDefs() []EnvPreset {
 		webtopPreset("docker-webtop-debian", "Debian XFCE", "debian-xfce"),
 		webtopPreset("docker-webtop-alpine", "Alpine XFCE", "alpine-xfce"),
 		webtopPreset("docker-webtop-fedora", "Fedora KDE", "fedora-kde"),
+		androidAVDPreset(36, 16),
+		androidAVDPreset(35, 15),
+		androidAVDPreset(34, 14),
 		{ID: "android-adb", Provider: android.Type, Category: "mobile", Icon: "desktop",
 			Name: "Android 真机或模拟器", NameEn: "Android device or emulator",
 			Description:   "为已授权的 Android 手机、平板或运行中的官方模拟器打开可操作的屏幕。",
@@ -256,6 +259,18 @@ func (s *Server) presetDefs() []EnvPreset {
 	return append(list, aiPresets()...)
 }
 
+func androidAVDPreset(apiLevel, version int) EnvPreset {
+	name := fmt.Sprintf("Android %d · Pixel 6", version)
+	return EnvPreset{
+		ID: fmt.Sprintf("android-avd-%d", apiLevel), Provider: android.AVDType, Category: "mobile", Icon: "desktop",
+		Name: name, NameEn: name, BaseName: name,
+		Description:   "下载 Google 官方系统镜像，启动有完整主屏幕的虚拟手机。应用和数据按设备保存。",
+		DescriptionEn: "Download the official Google system image and boot a virtual phone with a full home screen. Apps and data are kept per device.",
+		Config:        rawJSON(map[string]int{"api_level": apiLevel}), Tags: []string{"Android", "Google APIs"},
+		HelpURL: "https://developer.android.com/studio/run/emulator-acceleration", AltPreset: "android-adb",
+	}
+}
+
 func webtopPreset(id, desktop, tag string) EnvPreset {
 	name := "Webtop · " + desktop
 	return EnvPreset{ID: id, Provider: "docker", Category: "desktop", Icon: "desktop",
@@ -323,9 +338,13 @@ func (s *Server) presetList(ctx context.Context, fresh bool) []EnvPreset {
 	}
 	// availability
 	var wg sync.WaitGroup
-	var dockerOK, sshOK bool
-	var dockerWhy, sshWhy string
-	wg.Add(2)
+	var dockerOK, sshOK, avdOK bool
+	var dockerWhy, sshWhy, avdWhy string
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		avdOK, avdWhy = probeAndroidAVD(ctx, fresh)
+	}()
 	go func() {
 		defer wg.Done()
 		dockerOK, dockerWhy = probeDocker(ctx, fresh)
@@ -384,6 +403,8 @@ func (s *Server) presetList(ctx context.Context, fresh bool) []EnvPreset {
 		switch p.Provider {
 		case android.Type:
 			p.Available, p.Reason = android.Available()
+		case android.AVDType:
+			p.Available, p.Reason = avdOK, avdWhy
 		case "docker":
 			p.Available, p.Reason = dockerOK, dockerWhy
 			if !dockerOK {
@@ -523,6 +544,10 @@ func probeDocker(ctx context.Context, fresh bool) (bool, string) {
 }
 
 // applyProviderAvailability sets Available/Reason for a single preset using the probe cache.
+func probeAndroidAVD(ctx context.Context, fresh bool) (bool, string) {
+	return presetProbes.probe(android.AVDType, fresh, func() (bool, string) { return android.AVDAvailable(ctx) })
+}
+
 func (s *Server) applyProviderAvailability(ctx context.Context, pr *EnvPreset, fresh bool) {
 	if pr == nil {
 		return
@@ -535,6 +560,8 @@ func (s *Server) applyProviderAvailability(ctx context.Context, pr *EnvPreset, f
 	switch pr.Provider {
 	case android.Type:
 		pr.Available, pr.Reason = android.Available()
+	case android.AVDType:
+		pr.Available, pr.Reason = probeAndroidAVD(ctx, fresh)
 	case "docker":
 		pr.Available, pr.Reason = probeDocker(ctx, fresh)
 		if !pr.Available {

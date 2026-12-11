@@ -18,16 +18,24 @@ AgentOS 的「桌面镜像」用于启动后能操作完整图形界面的环境
 
 | 系统与版本 | 图形系统来源 | 接入要求 |
 | --- | --- | --- |
-| Android 14／15／16／17 | Google 官方 Android Emulator 系统镜像，可选 Pixel 手机、平板和折叠屏。需要 Play Store 时选带 Google Play 标识的配置。 [AVD 文档](https://developer.android.com/studio/run/managing-avds) | 在 AgentOS 中使用「移动设备 → Android 真机或模拟器」接入已启动的 AVD 或已授权的真机。AOSP Cuttlefish 也提供独立的浏览器串流，需要有 KVM 的 Linux 宿主。 [Cuttlefish](https://source.android.com/docs/devices/cuttlefish/get-started) · [浏览器串流](https://source.android.com/docs/devices/cuttlefish/webrtc) |
+| Android 14／15／16 | Google 官方 Android Emulator 系统镜像。AgentOS 提供带主屏幕和 Google APIs 的 Pixel 6 预设。 | 在「移动设备」创建并启停虚拟手机。支持硬件虚拟化的 Windows、Linux 或 macOS 宿主可使用预设。已有真机、平板、折叠屏模拟器及 Google Play 镜像可通过 ADB 接入。 [AVD 文档](https://developer.android.com/studio/run/managing-avds) |
 | iOS／iPadOS 18、26 等 | 用兼容版本的 Xcode 下载对应 Simulator runtime，启动 iPhone 或 iPad 图形设备。 [Apple Simulator runtimes](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components) | 模拟器需要 Mac。需要 App Store 版应用、真机硬件或真实签名行为时，接入实体 iPhone／iPad 或受支持的真机云。AgentOS 尚无 iOS 提供方。 [Apple 真机和模拟器](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) |
 
-### 接入 Android
+### 创建 Android 虚拟手机
+
+1. 在运行 AgentOS 管理端的账户下准备 JDK 和 Android SDK。在 SDK Manager 安装 Android SDK Command-line Tools（latest）、Platform-Tools 和 Emulator，并接受 SDK 许可。在默认目录安装 SDK 或为管理服务设置 `ANDROID_HOME`。 [SDK Manager](https://developer.android.com/tools/sdkmanager)
+2. 确认宿主提供硬件虚拟化，Windows 使用 WHPX、Linux 使用 KVM、macOS 使用 Hypervisor.framework，可以执行 `emulator -accel-check` 检查。 [加速要求](https://developer.android.com/studio/run/emulator-acceleration)
+3. 在 AgentOS 新建向导的「移动设备」选择 Android 14、15 或 16。首次创建会下载对应的 Google APIs 系统镜像。后续设备共用 SDK 镜像，各自保存应用和用户数据。启动后进入「桌面」操作。
+
+虚拟手机可从 AgentOS 启停。普通移除会停止设备并保留其目录，永久删除会清理该设备目录。已下载的 SDK 系统镜像由 SDK Manager 管理。
+
+### 接入现有 Android 设备
 
 1. 在运行 AgentOS 管理服务的电脑上安装 Android SDK Platform-Tools。让管理服务账户能从 `PATH`、`ANDROID_HOME` 或 Android Studio 的默认 SDK 目录找到 `adb`。 [ADB 文档](https://developer.android.com/tools/adb)
 2. 在 Android Studio 的设备管理器下载所需版本的系统镜像并启动 AVD，或用 USB 连接真机并在手机上同意调试授权。运行 `adb devices`，复制状态为 `device` 的设备序列号。
 3. 在 AgentOS 新建向导选择「移动设备 → Android 真机或模拟器」，填写序列号，创建后打开「桌面」。支持点击、拖动滑动、长按以及工具栏中的返回、主屏幕和最近应用。ASCII 文本可通过粘贴面板输入。
 
-模拟器的镜像下载、创建和开关机在 Android Studio 中完成。删除 AgentOS 环境记录只解除接入。
+接入现有设备后，由现有工具管理其镜像和启停。删除接入记录会解除 AgentOS 关联。
 
 ## 厂商公开的 Bot 电脑环境
 

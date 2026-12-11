@@ -18,7 +18,7 @@ const KEYS = [
 
 export async function mountConsole(container, env, { popout = false, wide = null, onWide = null } = {}) {
   const mod = await import('../pages/desktop.js');
-  const android = env.provider === 'android';
+  const android = env.provider === 'android' || env.provider === 'android-avd';
   const keys = android ? [
     ['android-back', t('con.androidBack'), ['Escape']],
     ['android-home', t('con.androidHome'), ['Home']],

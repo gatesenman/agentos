@@ -24,6 +24,7 @@ import (
 	"github.com/agentos/agentos/internal/env/agentosnode"
 	"github.com/agentos/agentos/internal/env/providers/agentoslocal"
 	"github.com/agentos/agentos/internal/env/providers/agentosremote"
+	"github.com/agentos/agentos/internal/env/providers/android"
 	"github.com/agentos/agentos/internal/env/providers/hyperv"
 	"github.com/agentos/agentos/internal/store"
 	"github.com/google/uuid"
@@ -294,6 +295,16 @@ func (s *Server) handleCreateEnv(w http.ResponseWriter, r *http.Request) {
 		}
 		body.Config = config
 	}
+	if body.Provider == android.AVDType {
+		root, err := filepath.Abs(filepath.Join(filepath.Dir(m.logDirOr()), "android-avds"))
+		if err != nil {
+			writeErr(w, 500, "internal", err.Error())
+			return
+		}
+		fields, _ := configMap(body.Config)
+		fields["store_root"], _ = json.Marshal(root)
+		body.Config, _ = json.Marshal(fields)
+	}
 	now := time.Now().UTC()
 	row := store.EnvRow{Record: env.Record{ID: uuid.NewString(), Name: body.Name, Provider: body.Provider,
 		Stack: body.Stack, Labels: cleanLabels(body.Labels, nil), State: env.StateCreating, CreatedAt: now, UpdatedAt: now}}
@@ -407,6 +418,10 @@ func (s *Server) handlePatchEnv(w http.ResponseWriter, r *http.Request, row stor
 			prior[key] = val
 		}
 		preserveReadOnlyConfig(schema, newMap, prior)
+		if row.Provider == android.AVDType {
+			// The stored API level identifies the system disk of the existing AVD.
+			newMap = prior
+		}
 		if row.Provider == "docker" && len(prior["container_id"]) > 0 &&
 			(string(prior["native_command"]) == "true" || len(prior["service_port"]) > 0) {
 			// An existing app container keeps the startup and bind configuration
@@ -510,7 +525,7 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request, row sto
 		err = h.Delete(dctx)
 	}
 	if err != nil && !errors.Is(err, env.ErrUnsupported) {
-		if purge || row.State != env.StateError || row.Provider == agentoslocal.Type {
+		if purge || row.State != env.StateError || row.Provider == agentoslocal.Type || row.Provider == android.AVDType {
 			m.log(row.ID, "error", "删除失败 / delete failed: "+err.Error())
 			envErr(w, err)
 			return
@@ -570,7 +585,8 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 		return
 	}
 	row = current
-	if start && row.Provider == hyperv.Type {
+	if start {
+		retryCreate := row.Provider == android.AVDType && row.State == env.StateError
 		var pending struct {
 			Backend       string `json:"backend"`
 			NeedsISO      bool   `json:"needs_iso"`
@@ -578,9 +594,9 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 			DiskImagePath string `json:"disk_image_path"`
 			Phase         string `json:"phase"`
 		}
-		if json.Unmarshal(row.Config, &pending) == nil &&
+		if retryCreate || (row.Provider == hyperv.Type && json.Unmarshal(row.Config, &pending) == nil &&
 			((pending.Backend == hyperv.BackendQEMUWSL && pending.NeedsISO) ||
-				((pending.DiskImage != "" || pending.DiskImagePath != "") && pending.Phase != hyperv.PhaseReady)) {
+				((pending.DiskImage != "" || pending.DiskImagePath != "") && pending.Phase != hyperv.PhaseReady))) {
 			provider, _ := env.Get(row.Provider)
 			rec, err := m.full(row)
 			if err != nil {
@@ -608,6 +624,7 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 		return
 	}
 	if start {
+		ctx = env.WithLogger(ctx, func(level, text string) { m.log(row.ID, level, text) })
 		err = h.Start(ctx)
 	} else {
 		err = h.Stop(ctx)
@@ -1271,7 +1288,10 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 			}
 		})
 		cerr := p.Create(pctx, &rec)
-		row, err = m.es.GetEnv(ctx, id) // may have been renamed/deleted meanwhile
+		// Persist the outcome even when provisioning exhausted its deadline.
+		finishCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
+		defer finish()
+		row, err = m.es.GetEnv(finishCtx, id) // may have been renamed/deleted meanwhile
 		if err != nil {
 			m.setBusy(id, "")
 			return
@@ -1298,7 +1318,7 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 			m.log(id, "info", "技术栈建议已记录（未自动安装） / stack suggested, not auto-installed: "+row.Stack)
 		}
 		row.UpdatedAt = time.Now().UTC()
-		m.es.UpdateEnv(ctx, row)
+		m.es.UpdateEnv(finishCtx, row)
 		m.setBusy(id, "")
 		m.dropHandle(id)
 		m.refreshAndPublish(id)

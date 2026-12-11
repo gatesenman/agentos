@@ -19,6 +19,7 @@ All under /api/v1, same auth as the rest (cookie/bearer). JSON errors as in api.
   **0.1.5:** Hyper-V ISO presets support unattended installation; ssh-mac connects via SSH and Screen Sharing.
   hyperv-ubuntu-preinstalled boots a verified Ubuntu desktop VHDX from Canonical. hyperv-import-disk and hyperv-windows11-import-disk copy and boot an existing standalone VHDX (or QCOW2 on WSL/QEMU).
   android-adb attaches an authorized phone, tablet or running Android Emulator. Supply `config.serial` from `adb devices`. Its availability check looks for ADB on the server host.
+  android-avd-34, android-avd-35 and android-avd-36 download an official Google APIs image and start a managed Android Emulator. The `android-avd` provider requires an installed, licensed Android SDK and hardware virtualization on the server. It supports start, stop, screen and screenshot. Deleting with `purge=1` also removes that environment's AVD data.
   EnvPreset may carry alt_preset (compliant alternative shown on an unavailable card).
   virtualbox still greyed (provider not shipped). See docs/local-vms.md.
   (Removed in 0.1.3: agentos-claude, docker-claude, docker-browser — use tool-presets / stacks instead.)
