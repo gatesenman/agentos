@@ -9,7 +9,6 @@ const PHASES = ['download', 'create', 'install', 'configure', 'ready'];
 
 export const isHyperV = (e) => e?.provider === 'hyperv';
 export const usesQEMU = (e) => isHyperV(e) && e.config?.backend === 'qemu-wsl';
-export const vmInstalling = (e) => isHyperV(e) && (e.busy === 'provisioning' || e.state === 'creating') && e.config?.phase !== 'ready';
 
 export async function openNative(e, kind) {
   try { await api('POST', `/envs/${enc(e.id)}/open`, { kind }); toast(kind === 'rdp' ? t('vm.rdpOpened') : t('vm.consoleOpened')); }
@@ -25,9 +24,13 @@ export function vmPreview(e, { width = 960, every = 4000, cls = '' } = {}) {
   const load = () => {
     if (!alive) return;
     if (!box.isConnected && timer) { alive = false; return; }
+    if (document.hidden) { schedule(); return; }
     const next = new Image();
-    next.onload = () => { img.src = next.src; err.textContent = ''; box.classList.add('ok'); schedule(); };
-    next.onerror = () => { err.textContent = t('vm.previewNA'); schedule(); };
+    next.onload = () => { if (!alive) return; img.src = next.src; err.textContent = ''; box.classList.add('ok'); schedule(); };
+    next.onerror = () => {
+      if (!alive) return;
+      box.classList.remove('ok'); err.textContent = t('vm.previewNA'); schedule();
+    };
     next.src = `/api/v1/envs/${enc(e.id)}/screenshot?w=${width}&t=${Date.now()}`;
   };
   const schedule = () => { if (alive) timer = setTimeout(load, every); };
@@ -40,10 +43,24 @@ function step(label, state) {
   return h('div', { class: 'vm-step ' + state }, h('i', {}, state === 'done' ? icon('check') : state === 'on' ? h('span', { class: 'spinner sm' }) : ''), h('span', {}, label));
 }
 
-export function vmProgressCard(e) {
-  const ph = e.config?.phase || (e.state === 'creating' ? 'download' : '');
-  const idx = Math.max(0, PHASES.indexOf(ph));
-  const steps = PHASES.map((p, i) => step(t('vm.phase.' + p), i < idx || ph === 'ready' ? 'done' : i === idx ? 'on' : ''));
+export function vmProgressCard(e, { desktop = false } = {}) {
+  const hv = isHyperV(e);
+  const c = e.config || {};
+  const importing = hv && !!c.disk_image_path;
+  const bootingDisk = hv && !!(c.disk_image || c.disk_image_path);
+  const unattended = hv && !bootingDisk && (c.unattended ??
+    ['ubuntu-24.04', 'fedora-workstation', 'windows-11'].includes(c.guest_os));
+  const ph = hv ? c.phase || 'download' : '';
+  const phases = bootingDisk || !unattended ? ['download', 'create', 'ready'] : PHASES;
+  const stage = ph === 'install' && !unattended ? 'create' : ph;
+  const idx = Math.max(0, phases.indexOf(stage));
+  const steps = phases.map((p, i) => step(
+    t(p === 'download' && importing ? 'vm.phase.copyDisk'
+      : p === 'download' && (c.iso_path || c.guest_os === 'custom') ? 'vm.phase.prepareMedia'
+      : 'vm.phase.' + p),
+    i < idx || ph === 'ready' ? 'done' : i === idx ? 'on' : ''));
+  const title = importing ? 'vm.importingDisk' : bootingDisk ? 'vm.bootingDisk'
+    : unattended ? 'vm.installing' : 'wiz.creating';
   const last = h('div', { class: 'small muted vm-last' });
   let active = true;
   let hasLiveLog = false;
@@ -55,13 +72,14 @@ export function vmProgressCard(e) {
   api('GET', `/envs/${enc(e.id)}/logs?tail=1`).then((l) => {
     if (active && !hasLiveLog && l?.[0]) last.textContent = l[0].text;
   }).catch(() => {});
-  const preview = ph === 'install' || ph === 'configure' ? vmPreview(e, { width: 800 }) : null;
+  const preview = ph === 'install' || ph === 'configure' ? vmPreview(e, { width: desktop ? 1024 : 800 }) : null;
   const card = h('div', { class: 'card vm-progress', 'data-card': 'vm-progress' },
-    h('div', { class: 'card-h' }, h('h3', {}, icon('install'), t('vm.installing')), h('span', { class: 'sp' }),
+    h('div', { class: 'card-h' }, h('h3', {}, icon('install'), t(title)), h('span', { class: 'sp' }),
       h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))),
-    h('div', { class: 'vm-steps' }, steps), last,
+    hv ? h('div', { class: 'vm-steps' }, steps) : null, last,
     preview,
-    h('div', { class: 'small muted', style: 'margin-top:6px' }, t('vm.installHint')));
+    preview && desktop && !usesQEMU(e) ? h('button', { class: 'btn sm', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole')) : null,
+    h('div', { class: 'small muted', style: 'margin-top:6px' }, t('wiz.doneProvisioning')));
   card.destroy = () => {
     active = false;
     off();

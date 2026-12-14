@@ -141,6 +141,17 @@ func (c Config) usingQEMU() bool {
 	return c.Backend == BackendQEMUWSL
 }
 
+func (c Config) supportsDiskSnapshots() bool {
+	if !c.usingQEMU() || c.Phase != PhaseReady || c.NeedsISO {
+		return false
+	}
+	// These guests have a single QCOW2 disk and no writable UEFI/TPM state.
+	if c.usesDiskImage() {
+		return c.Generation == 1 && strings.EqualFold(filepath.Ext(c.DiskImagePath), ".qcow2")
+	}
+	return c.GuestOS == GuestUbuntu2404 && c.unattended()
+}
+
 // Phases of a zero-touch install.
 const (
 	PhaseDownload  = "download"

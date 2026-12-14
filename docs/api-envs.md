@@ -61,6 +61,11 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
 - GET    /envs/{id}/desktop/credentials     -> ephemeral VNC password for providers that supply one (Tart)
 - GET    /envs/{id}/screenshot?w=800  -> image/png (0.1.5; providers implementing env.Screenshotter, e.g. hyperv — works while provisioning)
 - POST   /envs/{id}/open {"kind":"console"|"rdp"} -> 204 (0.1.5; opens a native viewer on the server host: vmconnect / mstsc)
+- GET    /envs/{id}/snapshots -> [{name, created_at}]
+- POST   /envs/{id}/snapshots {name} -> 204
+- POST   /envs/{id}/snapshots/{name}/restore -> 204
+- DELETE /envs/{id}/snapshots/{name} -> 204
+         Requires `disk.snapshots` and a powered-off VM. Supported for standalone BIOS/Generation 1 QCOW2 disks and the WSL/QEMU unattended Ubuntu preset. Names must be unique within the environment and no longer than 80 bytes. Encode names as URL path segments for restore and delete. Snapshots are stored inside the managed system disk and do not protect against disk loss.
 
 ## Virtualization settings
 - GET /settings/docker-engine[?refresh=1] -> {available, reason}. Checks the configured Docker engine with the same probe as container presets.

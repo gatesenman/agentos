@@ -50,6 +50,9 @@ func (provider) CapabilitiesFor(rec *env.Record) []env.Capability {
 	if c.usesDiskImage() && c.usingQEMU() || !c.usesDiskImage() && c.EnableVNC {
 		caps = append(caps, env.CapDesktopVNC)
 	}
+	if c.supportsDiskSnapshots() {
+		caps = append(caps, env.CapDiskSnapshots)
+	}
 	return caps
 }
 

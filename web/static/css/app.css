@@ -183,6 +183,15 @@ a.bc-i{cursor:default}a.bc-i:hover{color:var(--text);text-decoration:none;backgr
 .tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:3px;border-radius:3px;background:var(--accent);animation:tabin var(--d2) var(--ease)}
 @keyframes tabin{from{transform:scaleX(.2);opacity:.4}}
 .tab:disabled{color:var(--disabled)}
+.workspace-tabs{display:flex;flex-shrink:0;background:var(--layer-solid);border-bottom:1px solid var(--stroke-divider)}
+.workspace-tabs .tabs{flex:1;min-width:0;border-bottom:0}
+.workspace-switch{display:flex;align-items:center;gap:6px;min-width:0;max-width:42%;padding:4px var(--page-gutter) 4px 4px;color:var(--text2)}
+.workspace-switch[hidden]{display:none}
+.workspace-select{width:clamp(96px,20vw,240px);max-width:100%;min-width:0;min-height:28px;font-size:12px;text-overflow:ellipsis}
+.snapshot-controls{min-width:0;margin:0;padding:0;border:0}
+.snapshot-controls form input{flex:1;min-width:0}
+.snapshot-list{gap:4px;margin-top:12px}
+.snapshot-row{gap:8px;padding:8px 0;border-top:1px solid var(--stroke-divider);overflow-wrap:anywhere}
 .tab-body{flex:1;min-height:0;min-width:0;overflow:auto;padding:20px var(--page-gutter) var(--page-gutter);animation:fadeup var(--d3) var(--ease)}
 .tab-body.fill{display:flex;flex-direction:column;overflow:hidden}
 @keyframes fadeup{from{opacity:0;transform:translateY(6px)}}
@@ -504,6 +513,12 @@ button.gcard:not(.on):not(.unavailable):hover{background:var(--card-hover);borde
 .desktop-host .screen-client{min-height:0}
 .desktop-host canvas{max-width:100%}
 .desktop-host .vnc-view{height:auto;flex:1}
+.preview-stage{position:relative;display:flex;flex-direction:column;height:min(52vh,480px);overflow:hidden;background:var(--console-bg);border-radius:var(--r2)}
+.preview-stage .vnc-view{min-height:0}
+.preview-stage .vnc-root.bare>:not(.vnc-view){display:none}
+.preview-stage .screen-client .sc-viewport{min-height:0!important}
+.preview-status{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;background:rgba(0,0,0,.64);color:#fff}
+.preview-stage[data-state="connected"] .preview-status{inset:auto 8px 8px auto;display:block;padding:4px 8px;border-radius:var(--r);font-size:12px}
 .tab-body.console-tab{padding:0;overflow:hidden;display:flex;flex-direction:column;animation:none}
 .console{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--console-bg);overflow:hidden;isolation:isolate}
 .console .stage{position:relative;flex:1;min-height:0;display:flex}
@@ -514,6 +529,8 @@ button.gcard:not(.on):not(.unavailable):hover{background:var(--card-hover);borde
 .console .mockscreen{flex:1;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1b2a4a,#3b2a5a 55%,#0f3b4a);color:#fff}
 .ctb{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:2px;padding:4px;border-radius:var(--r2);background:rgba(32,32,32,.84);-webkit-backdrop-filter:blur(24px) saturate(1.3);backdrop-filter:blur(24px) saturate(1.3);border:1px solid rgba(255,255,255,.09);box-shadow:0 8px 24px rgba(0,0,0,.35);color:#f3f3f3;transition:opacity var(--d2),transform var(--d2) var(--ease);white-space:nowrap}
 .console.idle .ctb:not(:hover):not(:focus-within){opacity:0;transform:translate(-50%,-10px);pointer-events:none}
+.ctb{width:max-content;max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:thin}
+.ctb>*{flex-shrink:0}
 .console .ctb-hot{position:absolute;top:0;left:20%;right:20%;height:24px;z-index:19}
 .ctb .sep{width:1px;height:20px;background:rgba(255,255,255,.14);margin:0 4px}
 .ctb button,.ctb select{height:32px;min-width:32px;border:0;border-radius:var(--r);background:transparent;color:#f3f3f3;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;font-size:12px;cursor:default;transition:background var(--d1)}
@@ -858,7 +875,7 @@ details.adv>.form{padding:4px 14px 14px;border-top:1px solid var(--stroke-divide
 .vm-preview .vm-shot { width: 100%; height: 100%; object-fit: contain; display: none; }
 .vm-preview.ok .vm-shot { display: block; }
 .vm-preview .vm-shot-err { position: absolute; color: #bbb; }
-.vm-desk-wait { display: flex; flex-direction: column; gap: 12px; padding: 12px; height: 100%; box-sizing: border-box; }
+.vm-desk-wait { display: flex; flex-direction: column; gap: 12px; padding: 12px; height: 100%; box-sizing: border-box; overflow: auto; }
 .vm-desk-wait .vm-preview { flex: 1; aspect-ratio: auto; min-height: 240px; }
 .vm-access .btn.disabled { pointer-events: none; opacity: .5; }
 .gna .alt { margin-left: 8px; }

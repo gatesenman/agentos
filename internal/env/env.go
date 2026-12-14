@@ -32,6 +32,7 @@ const (
 	CapFiles         Capability = "files"
 	CapDesktopVNC    Capability = "desktop.vnc"
 	CapDesktopScreen Capability = "desktop.screen"
+	CapDiskSnapshots Capability = "disk.snapshots"
 	CapMetrics       Capability = "metrics"
 	CapAgents        Capability = "agents"          // native agent supervision (Agent OS)
 	CapInstallAgent  Capability = "install-agentos" // can bootstrap an Agent OS node inside

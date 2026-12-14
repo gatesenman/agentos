@@ -151,6 +151,10 @@ func (s *Server) routesEnvs(mux *http.ServeMux, authed func(http.HandlerFunc) ht
 	mux.Handle("GET /api/v1/envs/{id}/desktop/credentials", withEnv(s.handleEnvVNCCredentials))
 	mux.Handle("GET /api/v1/envs/{id}/screenshot", withEnv(s.handleEnvScreenshot))
 	mux.Handle("POST /api/v1/envs/{id}/open", withEnv(s.handleEnvOpenNative))
+	mux.Handle("GET /api/v1/envs/{id}/snapshots", withEnv(s.handleEnvDiskSnapshots))
+	mux.Handle("POST /api/v1/envs/{id}/snapshots", withEnv(s.handleEnvDiskSnapshots))
+	mux.Handle("POST /api/v1/envs/{id}/snapshots/{snapshot}/restore", withEnv(s.handleEnvDiskSnapshots))
+	mux.Handle("DELETE /api/v1/envs/{id}/snapshots/{snapshot}", withEnv(s.handleEnvDiskSnapshots))
 
 	// ---- downloads (unauthenticated: used by install one-liners) ----
 	mux.HandleFunc("GET /download/{file}", s.handleDownload)

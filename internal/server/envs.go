@@ -407,7 +407,7 @@ func (m *envManager) caps(row store.EnvRow, p env.Provider) []env.Capability {
 	}
 	out := []env.Capability{}
 	for _, c := range []env.Capability{env.CapLifecycle, env.CapExec, env.CapFiles, env.CapDesktopVNC, env.CapDesktopScreen,
-		env.CapMetrics, env.CapAgents, env.CapInstallAgent} {
+		env.CapMetrics, env.CapAgents, env.CapInstallAgent, env.CapDiskSnapshots} {
 		if set[c] {
 			out = append(out, c)
 		}

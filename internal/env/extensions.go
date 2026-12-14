@@ -94,6 +94,19 @@ type Screenshotter interface {
 	Screenshot(ctx context.Context, width int) ([]byte, error)
 }
 
+// DiskSnapshotter manages offline snapshots of an environment's system disk.
+type DiskSnapshotter interface {
+	ListDiskSnapshots(ctx context.Context) ([]DiskSnapshot, error)
+	CreateDiskSnapshot(ctx context.Context, name string) error
+	RestoreDiskSnapshot(ctx context.Context, name string) error
+	DeleteDiskSnapshot(ctx context.Context, name string) error
+}
+
+type DiskSnapshot struct {
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // ScreenServer serves a message-oriented desktop for an environment without a node tunnel.
 type ScreenServer interface {
 	ServeScreen(ctx context.Context, conn desktop.Conn, params map[string]string) error
