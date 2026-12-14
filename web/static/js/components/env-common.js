@@ -18,7 +18,7 @@ export function provisionStageLabel(e) {
     case 'download': return t(e.config?.disk_image_path ? 'vm.phase.copyDisk' : 'vm.phase.download');
     case 'verify': return t('vm.phase.verify');
     case 'copy_disk': return t('vm.phase.copyDisk');
-    case 'prepare_image': return t('vm.phase.prepareMedia');
+    case 'prepare_image': return t(e.provider === 'hyperv' && !e.config?.disk_image ? 'vm.phase.prepareMedia' : 'vm.phase.prepareImage');
     case 'create': return t(e.provider === 'hyperv' ? 'vm.phase.create' : 'wiz.creating');
     case 'install': return t(e.provider === 'macosvm' ? 'vm.phase.macosInstall' : 'vm.phase.install');
     case 'configure': return t('vm.phase.configure');

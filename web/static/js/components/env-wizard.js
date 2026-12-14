@@ -413,11 +413,13 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     const status = h('span');
     const sum = h('div', { class: 'sum' },
       h('span', {}, t('wiz.sumName')), h('b', {}, created.name),
-      h('span', {}, t('wiz.sumType')), h('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, logo(prov || created, 18), (prov && prov.name) || created.provider),
+      h('span', {}, t('wiz.sumType')), h('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, logo(prov || created, 18),
+        created.provider === 'docker' ? t('wiz.dockerContainer') : (prov && prov.name) || created.provider),
       h('span', {}, t('wiz.sumState')), status);
     const join = h('div', { class: 'join-slot', style: 'width:100%' });
     const result = h('div', { 'aria-live': 'polite' });
-    content.replaceChildren(h('div', { class: 'wiz-done', 'data-step': 'done' }, result, sum, join));
+    const diagnostics = h('div', { hidden: true });
+    content.replaceChildren(h('div', { class: 'wiz-done', 'data-step': 'done' }, result, diagnostics, sum, join));
     const openCreated = (e) => {
       e = store.envs.find((x) => x.id === e.id) || e;
       location.assign('#/envs/' + encodeURIComponent(e.id) + (canOpenDesktop(e) ? '/desktop' : ''));
@@ -439,13 +441,18 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
       const ready = !failed && !provisioning && !waitingForISO;
       const desktop = canOpenDesktop(e) && !waitingForISO;
       const retry = !e.busy && e.retry_provision && (!waitingForISO || !e.config?.iso_path);
+      const error = e.error || e.status?.message;
+      const dockerError = failed && e.provider === 'docker' && error;
       result.replaceChildren(
         ...(ready ? [illustration('done')] : []),
         h('h3', {}, t(provisioning ? 'wiz.creating' : waitingForISO ? 'vm.downloadPaused' : ready ? 'wiz.doneTitle' : 'wiz.doneFailed')),
         h('p', {}, provisioning ? provisionStageLabel(e)
           : waitingForISO ? (e.config?.notes || t('desk.hypervNeedsISO'))
-          : failed ? (e.error || e.status?.message || t('wiz.doneFailedHint')) : t('wiz.doneMsg', { name: created.name })),
-        failed && e.provision_stage ? h('p', { class: 'small muted' }, provisionStageLabel(e)) : null);
+          : failed ? (!dockerError && error) || t('wiz.doneFailedHint') : t('wiz.doneMsg', { name: created.name })),
+        ...(failed && e.provision_stage ? [h('p', { class: 'small muted' }, provisionStageLabel(e))] : []));
+      diagnostics.hidden = !dockerError;
+      diagnostics.replaceChildren(...(dockerError ? [h('details', { class: 'small' },
+        h('summary', {}, t('wiz.dockerErrorDetails')), h('p', { class: 'selectable' }, error))] : []));
       status.replaceChildren(envStatePill(e));
       d.setButtons([
         { text: t('wiz.doneAnother'), id: 'another', onClick: () => { d.close(e); setTimeout(() => openEnvWizard()); return false; } },
