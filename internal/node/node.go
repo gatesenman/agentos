@@ -211,6 +211,9 @@ func (n *Node) dial(ctx context.Context, path string) (*websocket.Conn, error) {
 
 func (n *Node) capabilities() []string {
 	caps := []string{api.CapStats, api.CapExec, api.CapFiles}
+	if supportsPTY() {
+		caps = append(caps, api.CapPTY)
+	}
 	for _, p := range n.providers {
 		if p.Available() {
 			caps = append(caps, p.Capability())

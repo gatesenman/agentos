@@ -54,7 +54,8 @@ for adapter extensions.
 - **Login.** Both versions support agent-managed login. Linux and macOS AgentOS nodes also support
   interactive terminal login. After approval, AgentOS launches the same adapter in the same environment
   with the advertised login arguments and variables. Successful exit reconnects the adapter and resumes
-  the prior session when supported. Windows nodes need a PTY before they can advertise terminal login.
+  the prior session when supported. Windows nodes with ConPTY (Windows 10 version 1809 and later)
+  advertise terminal login after the node is upgraded.
   ACP v2 can report authentication status, and both versions offer logout where the adapter supports it.
 - **Elicitation.** ACP v1 and v2 can ask for structured answers or open an external HTTPS page.
   The workbench displays the complete URL and waits for consent before opening it.

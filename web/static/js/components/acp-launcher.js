@@ -113,3 +113,12 @@ export function binaryLaunch(agent, entry, platform, args, env) {
   }
   return { cmd: ['sh', '-c', unix, 'agentos-acp', ...args], env: vars };
 }
+
+export function terminalLaunch(launch, platform, args, variables) {
+  const env = { ...launch.env, ...variables };
+  if (platform?.startsWith('windows-')) {
+    env.ACP_ARGS = JSON.stringify([...JSON.parse(launch.env.ACP_ARGS), ...args]);
+    return { cmd: launch.cmd, env };
+  }
+  return { cmd: [...launch.cmd, ...args], env };
+}

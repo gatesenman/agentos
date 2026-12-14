@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { load, store, hasCap } from '../store.js';
 import { cmd, page } from '../components/ui.js';
 import { connectACP } from '../components/acp.js';
-import { binaryLaunch } from '../components/acp-launcher.js';
+import { binaryLaunch, terminalLaunch } from '../components/acp-launcher.js';
 import { acpCommand, acpEnvironment, envMap, openACPTerminal } from '../components/acp-environment.js';
 import { elicitationForm, elicitationURL } from '../components/acp-elicitation.js';
 
@@ -520,7 +520,7 @@ export default {
       try {
         acpCommand(launch.cmd[0], terminalArgs);
         variables = envMap(method.env, version);
-        if (nativePackage && Object.keys(variables).some(name => name.startsWith('ACP_'))) {
+        if (nativePackage && Object.keys(variables).some(name => name.toUpperCase().startsWith('ACP_'))) {
           throw new Error(acp('reservedAuthEnv'));
         }
       } catch (error) {
@@ -534,7 +534,7 @@ export default {
         try {
           const { mountTerminal } = await import('../components/terminal.js');
           if (socket !== connection || !approve.isConnected || disposed) return;
-          const login = { ...launch, cmd: [...launch.cmd, ...terminalArgs], env: { ...launch.env, ...variables } };
+          const login = { ...launch, ...terminalLaunch(launch, nativePackage?.platform, terminalArgs, variables) };
           const holder = h('div');
           authPanel.replaceChildren(holder, button('dismiss', dismiss, 'sm'));
           authTerminal = mountTerminal(holder, env.value, {
@@ -572,9 +572,9 @@ export default {
         launch = { ...invocation, work_dir: cwd.value.trim() };
         const target = store.envs.find(item => item.id === env.value);
         const commands = ['agentos-local', 'agentos-remote'].includes(target?.provider);
-        const os = store.nodes.find(item => item.id === target?.node_id)?.os;
-        terminalLogin = ['linux', 'darwin'].includes(os) && commands &&
-          !/\.(?:bat|cmd)$/i.test(command.value.trim());
+        const node = store.nodes.find(item => item.id === target?.node_id);
+        terminalLogin = commands && (['linux', 'darwin'].includes(node?.os) ||
+          node?.capabilities?.includes('exec.pty')) && !/\.(?:bat|cmd)$/i.test(command.value.trim());
         clientEnv = acpEnvironment(env.value, launch.work_dir, { files: hasCap(target, 'files'), commands });
         notice.textContent = acp('connecting');
         trace.textContent = diagnostics.textContent = '';

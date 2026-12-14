@@ -67,7 +67,10 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 	if rows <= 0 {
 		rows = 30
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd, err := execCommand(argv)
+	if err != nil {
+		return sendErr(c, err)
+	}
 	cmd.Dir, cmd.Env = cwd, append(env, "TERM=xterm-256color")
 	var stderrR *io.PipeReader
 	var stderrW *io.PipeWriter
@@ -122,10 +125,17 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 	outDone := make(chan struct{})
 	go func() { // output -> ws
 		defer close(outDone)
+		output := p.Output()
+		if closer, ok := output.(io.Closer); ok {
+			defer closer.Close()
+		}
 		buf := make([]byte, 32*1024)
 		for {
-			k, err := p.Output().Read(buf)
+			k, err := output.Read(buf)
 			if k > 0 && write(websocket.BinaryMessage, append([]byte(nil), buf[:k]...)) != nil {
+				p.Kill()
+				// ConPTY can write a final screen update while it closes.
+				io.Copy(io.Discard, output)
 				return
 			}
 			if err != nil {
