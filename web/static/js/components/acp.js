@@ -73,6 +73,7 @@ export function connectACP(envId, launch, { onMessage, onDiagnostic, onClose }) 
       ws.addEventListener('close', () => reject(new Error(failure || 'ACP connection closed')), { once: true });
     }),
     close: () => ws.close(),
+    isPending: id => pending.has(id),
     send,
     request(method, params, onResult) {
       const id = `agentos-${++nextId}`;

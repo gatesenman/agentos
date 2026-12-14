@@ -146,6 +146,7 @@ func (s *Server) routesEnvs(mux *http.ServeMux, authed func(http.HandlerFunc) ht
 	mux.Handle("PUT /api/v1/envs/{id}/files/content", withEnv(s.handleEnvPutFile))
 	mux.Handle("GET /api/v1/envs/{id}/exec", withEnv(s.handleEnvExec))
 	mux.Handle("GET /api/v1/envs/{id}/acp", withEnv(s.handleEnvACP))
+	mux.Handle("GET /api/v1/envs/{id}/acp/terminal", withEnv(s.handleEnvACPTerminal))
 	mux.Handle("GET /api/v1/envs/{id}/desktop", withEnv(s.handleEnvDesktop))
 	mux.Handle("GET /api/v1/envs/{id}/desktop/credentials", withEnv(s.handleEnvVNCCredentials))
 	mux.Handle("GET /api/v1/envs/{id}/screenshot", withEnv(s.handleEnvScreenshot))
@@ -1065,10 +1066,10 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		return
 	}
 	defer ws.Close()
-	streamEnvExec(ctx, cancel, ws, sess, false)
+	streamEnvExec(ctx, cancel, ws, sess, false, false)
 }
 
-func streamEnvExec(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn, sess env.ExecSession, separateStderr bool) {
+func streamEnvExec(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn, sess env.ExecSession, separateStderr, terminal bool) {
 	var wmu sync.Mutex
 	write := func(t int, b []byte) error {
 		wmu.Lock()
@@ -1139,6 +1140,15 @@ func streamEnvExec(ctx context.Context, cancel context.CancelFunc, ws *websocket
 				if stdin != nil {
 					stdin.Close()
 					stdin = nil
+				}
+			case "stop":
+				if terminal {
+					if proc, ok := sess.(interface{ Stop() error }); ok && proc.Stop() == nil {
+						continue
+					}
+					cancel()
+					sess.Close()
+					return
 				}
 			}
 		}

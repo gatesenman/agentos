@@ -44,6 +44,14 @@ func serveACPRegistry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEnvACP(w http.ResponseWriter, r *http.Request, row store.EnvRow) {
+	s.handleACPExec(w, r, row, false)
+}
+
+func (s *Server) handleEnvACPTerminal(w http.ResponseWriter, r *http.Request, row store.EnvRow) {
+	s.handleACPExec(w, r, row, true)
+}
+
+func (s *Server) handleACPExec(w http.ResponseWriter, r *http.Request, row store.EnvRow, terminal bool) {
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -70,12 +78,19 @@ func (s *Server) handleEnvACP(w http.ResponseWriter, r *http.Request, row store.
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	sess, err := h.Exec(ctx, env.ExecRequest{
-		Cmd: launch.Cmd, Env: launch.Env, WorkDir: launch.WorkDir, SeparateStderr: true,
+		Cmd: launch.Cmd, Env: launch.Env, WorkDir: launch.WorkDir, SeparateStderr: !terminal,
+		TTY: terminal, Cols: launch.Cols, Rows: launch.Rows,
 	})
 	if err != nil {
 		fail(err.Error())
 		return
 	}
 	defer sess.Close()
-	streamEnvExec(ctx, cancel, ws, sess, true)
+	if terminal {
+		ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if err := ws.WriteJSON(execCtl{Type: "ready"}); err != nil {
+			return
+		}
+	}
+	streamEnvExec(ctx, cancel, ws, sess, !terminal, terminal)
 }

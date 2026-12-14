@@ -275,6 +275,11 @@ func (s *execSession) Resize(cols, rows int) error {
 	b, _ := json.Marshal(map[string]any{"type": "resize", "cols": cols, "rows": rows})
 	return s.send(websocket.TextMessage, b)
 }
+
+func (s *execSession) Stop() error {
+	return s.send(websocket.TextMessage, []byte(`{"type":"stop"}`))
+}
+
 func (s *execSession) Wait() (int, error) {
 	<-s.done
 	return s.code, s.err

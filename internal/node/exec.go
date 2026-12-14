@@ -158,6 +158,8 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 				p.Resize(m.Cols, m.Rows)
 			case "eof":
 				p.Stdin().Close()
+			case "stop":
+				p.Kill()
 			}
 		}
 	}()

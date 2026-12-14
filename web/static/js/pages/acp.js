@@ -5,6 +5,8 @@ import { load, store, hasCap } from '../store.js';
 import { cmd, page } from '../components/ui.js';
 import { connectACP } from '../components/acp.js';
 import { binaryLaunch } from '../components/acp-launcher.js';
+import { acpCommand, acpEnvironment, envMap, openACPTerminal } from '../components/acp-environment.js';
+import { elicitationForm, elicitationURL } from '../components/acp-elicitation.js';
 
 const acp = key => t('acp.' + key);
 const button = (key, onclick, cls = '') => h('button', {
@@ -30,8 +32,10 @@ export default {
   get title() { return acp('title'); },
   render(el, params) {
     let socket, sessionId, version, turn, launch, nativePackage, agents = [], activePrompt, disposed = false, managing = false;
-    let sessionCaps = {}, resumeMethod, nextCursor, listing = false, currentMode;
-    const messages = new Map(), requests = new Map(), tools = new Map(), plans = new Map();
+    let sessionCaps = {}, resumeMethod, nextCursor, listing = false, currentMode, clientEnv;
+    let authTerminal, restart, authBusy = false, authCanReport = false, terminalLogin = false;
+    const messages = new Map(), requests = new Map(), tools = new Map(), plans = new Map(), urlRequests = new Map();
+    const requestAborts = new WeakMap();
     const env = h('select', { name: 'environment', required: true });
     const cwd = h('input', { name: 'cwd', required: true, placeholder: '/workspace', autocomplete: 'off' });
     const command = h('input', { name: 'command', required: true, autocomplete: 'off', oninput: () => {
@@ -48,7 +52,10 @@ export default {
     const notice = h('span', { role: 'status', class: 'muted', 'data-acp': 'status' });
     const incoming = h('div', { class: 'acp-transcript', role: 'log', 'aria-label': acp('transcript') });
     const pendingRequests = h('div', { class: 'col' });
+    const externalRequests = h('div', { class: 'col acp-external-requests' });
     const auth = h('div', { class: 'row wrap' });
+    const authStatus = h('div', { class: 'small muted', role: 'status' });
+    const authPanel = h('div', { class: 'col acp-auth-panel' });
     const trace = h('pre', { class: 'acp-trace' });
     const diagnostics = h('pre', { class: 'acp-trace' });
     const raw = h('textarea', { class: 'mono', spellcheck: false, rows: 3, 'aria-label': acp('rpc'), placeholder: '{"method":"session/list","id":"list","params":{}}' });
@@ -86,11 +93,11 @@ export default {
     const body = h('div', { class: 'acp-page' },
       h('section', { class: 'card acp-panel' }, h('h2', {}, acp('registry')),
         h('div', { class: 'acp-picker' }, search, h('label', { class: 'field' }, adapter)), registryStatus, distribution),
-      h('section', { class: 'card acp-panel' }, h('h2', {}, acp('connection')), setup, notice, auth,
+      h('section', { class: 'card acp-panel' }, h('h2', {}, acp('connection')), setup, notice, auth, authStatus, authPanel,
         h('details', {}, h('summary', {}, acp('mcpServers')), field('mcpServers', mcp))),
       h('section', { class: 'card acp-panel' }, h('h2', {}, acp('transcript')),
         h('div', { class: 'row wrap' }, create, list, session, resume, closeSession),
-        history, modeField, config, incoming, activity, pendingRequests,
+        history, modeField, config, incoming, activity, pendingRequests, externalRequests,
         h('form', { class: 'col', onsubmit: send }, prompt, h('div', { class: 'row wrap' }, sendPrompt, cancel))),
       h('details', { class: 'card acp-panel' }, h('summary', {}, acp('rpc')),
         trace, field('agentOutput', diagnostics), raw, sendRaw));
@@ -277,6 +284,7 @@ export default {
         refreshButtons();
       }
       const kind = update.sessionUpdate;
+      if (kind === 'replay_complete') append(h('div', { class: 'small muted' }, acp('replayComplete')));
       if (kind === 'config_option_update') showConfig(update.configOptions);
       if (kind === 'current_mode_update' && !modeField.hidden) legacyMode.value = currentMode = update.currentModeId;
       showActivity(update);
@@ -296,43 +304,262 @@ export default {
     }
 
     function removeRequest(id) {
-      requests.get(id)?.remove();
+      const row = requests.get(id);
+      if (row) requestAborts.get(row)?.abort();
+      row?.remove();
       requests.delete(id);
     }
 
-    function receive(message) {
-      trace.textContent = (trace.textContent + json(message) + '\n').slice(-100000);
-      if (message.method === 'session/update') showUpdate(message.params || {});
-      if (message.method === '$/cancel_request') {
-        const id = message.params?.requestId;
-        if (requests.has(id)) {
-          const permission = requests.get(id).dataset.method === 'session/request_permission';
-          socket.send(permission ? { id, result: { outcome: { outcome: 'cancelled' } } } :
-            { id, error: { code: -32800, message: 'Request cancelled' } });
-          removeRequest(id);
-        }
+    function closeSessionView(id) {
+      clientEnv.closeSession(id);
+      for (const [requestId, row] of requests) {
+        if (row.dataset.sessionId !== id) continue;
+        cancelRequest(requestId);
       }
-      if (!message.method || message.id == null) return;
-      const respond = value => {
-        socket.send({ id: message.id, ...value });
-        removeRequest(message.id);
-      };
-      const row = h('div', { class: 'alert warn acp-request', 'data-method': message.method },
-        h('b', {}, message.params?.title || message.params?.toolCall?.title || message.method));
-      requests.set(message.id, row);
-      pendingRequests.append(row);
-      if (message.method === 'session/request_permission') {
-        const options = message.params?.options || [];
-        row.append(h('div', { class: 'row wrap' }, options.map(({ name, optionId }) =>
-          h('button', { class: 'btn sm', type: 'button', onclick: () => respond({ result: { outcome: { outcome: 'selected', optionId } } }) }, name)),
-        button('reject', () => respond({ result: { outcome: { outcome: 'cancelled' } } }), 'sm')));
-      } else {
-        row.append(button('reject', () => respond({ error: { code: -32601, message: 'Method not supported' } }), 'sm'));
+      for (const [key, row] of urlRequests) {
+        if (row.dataset.sessionId !== id) continue;
+        row.remove();
+        urlRequests.delete(key);
       }
     }
 
-    async function connect(event) {
-      event.preventDefault();
+    function cancelRequest(id) {
+      const method = requests.get(id)?.dataset.method;
+      if (!method) return;
+      if (method === 'session/request_permission') socket.send({ id, result: { outcome: { outcome: 'cancelled' } } });
+      else if (method === 'elicitation/create') socket.send({ id, result: { action: 'cancel' } });
+      else socket.send({ id, error: { code: -32800, message: 'Request cancelled' } });
+      removeRequest(id);
+    }
+
+    function serveEnvironment(message, operation, row, respond) {
+      const connection = socket;
+      const id = message.params.sessionId;
+      const controller = new AbortController();
+      requestAborts.set(row, controller);
+      const perform = async () => {
+        row.querySelectorAll('button').forEach(control => { control.disabled = true; });
+        let render;
+        if (message.method === 'terminal/create') {
+          const output = h('pre', { class: 'acp-trace' });
+          activity.append(h('details', {}, h('summary', {}, operation.confirm.cmd[0]), output));
+          // Terminal output is plain text, including printable portions of escape sequences.
+          render = value => { output.textContent = value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ''); };
+        }
+        try {
+          const result = await operation.run(controller.signal, render);
+          if (socket === connection && sessionId === id && requests.get(message.id) === row) respond({ result });
+        } catch (error) {
+          if (socket === connection && requests.get(message.id) === row) {
+            respond({ error: { code: error.code || -32603, message: error.message } });
+          }
+        }
+      };
+      if (!operation.confirm) {
+        perform();
+        return;
+      }
+      const { env: variables, ...details } = operation.confirm;
+      if (operation.outsideWorkspace) {
+        row.append(h('span', { class: 'acp-request-preview small' }, t('acp.outsideWorkspace', { path: launch.work_dir })));
+      }
+      row.append(h('pre', { class: 'acp-trace acp-request-preview' }, json(details)));
+      if (variables && Object.keys(variables).length) {
+        row.append(h('details', { class: 'acp-request-preview' }, h('summary', {}, acp('variables')),
+          h('pre', { class: 'acp-trace' }, json(variables))));
+      }
+      row.append(
+        button('approve', perform, 'sm'),
+        button('reject', () => respond({ error: { code: -32603, message: 'User declined access' } }), 'sm'));
+    }
+
+    function showElicitation(params, row, respond) {
+      const reply = (action, content) => respond({ result: { action, ...(content !== undefined && { content }) } });
+      const inSession = typeof params?.sessionId === 'string' && params.sessionId === sessionId && params.requestId == null;
+      const inRequest = params?.sessionId == null && params?.toolCallId == null && socket.isPending(params?.requestId);
+      if (typeof params?.message !== 'string' || (!inSession && !inRequest)) {
+        respond({ error: { code: -32602, message: acp('invalidElicitation') } });
+        return;
+      }
+      const actions = h('div', { class: 'row wrap' },
+        button('reject', () => reply('decline'), 'sm'), button('dismiss', () => reply('cancel'), 'sm'));
+      row.replaceChildren(h('b', {}, params.message));
+      try {
+        if (params.mode === 'form') {
+          row.append(elicitationForm(params.requestedSchema, content => reply('accept', content)), actions);
+        } else if (params.mode === 'url' && typeof params.elicitationId === 'string' &&
+            params.elicitationId && !urlRequests.has(params.elicitationId) &&
+            ![...requests.values()].some(request => request.dataset.elicitationId === params.elicitationId)) {
+          const url = elicitationURL(params.url);
+          row.dataset.elicitationId = params.elicitationId;
+          const open = () => window.open(url.href, '_blank', 'noopener,noreferrer');
+          row.append(h('pre', { class: 'acp-request-preview acp-trace' }, url.href),
+            h('span', { class: 'acp-request-preview small muted' },
+              url.hostname.split('.').some(label => label.startsWith('xn--'))
+                ? acp('idnNotice') : t('acp.externalDomain', { host: url.host })));
+          actions.prepend(button('openURL', () => {
+            open();
+            reply('accept');
+            const key = params.elicitationId;
+            const progress = h('div', { class: 'row wrap', 'data-session-id': params.sessionId },
+              h('span', { class: 'small muted' }, t('acp.externalPending', { host: url.host })),
+              button('openURL', open, 'sm'), button('dismiss', () => { progress.remove(); urlRequests.delete(key); }, 'sm'));
+            urlRequests.set(key, progress);
+            externalRequests.append(progress);
+          }, 'sm primary'));
+          row.append(actions);
+        } else throw new Error(acp('invalidElicitation'));
+        pendingRequests.append(row);
+      } catch (error) {
+        respond({ error: { code: -32602, message: error.message } });
+      }
+    }
+
+    function receive(message) {
+      const traceParams = message.params;
+      const logged = traceParams && ['fs/write_text_file', 'terminal/create'].includes(message.method)
+        ? { ...message, params: { ...traceParams, content: undefined, env: undefined } } :
+        message.result?.authMethods ? { ...message, result: { ...message.result,
+          authMethods: message.result.authMethods.map(method => ({ ...method, env: undefined })) } } : message;
+      trace.textContent = (trace.textContent + json(logged) + '\n').slice(-100000);
+      if (message.method === 'session/update') showUpdate(message.params || {});
+      if (message.method === 'auth/status_update' && authCanReport) showAuthStatus(message.params);
+      if (message.method === '$/cancel_request') cancelRequest(message.params?.requestId);
+      if (message.method === 'elicitation/complete') {
+        const key = message.params?.elicitationId;
+        const row = urlRequests.get(key);
+        if (row) {
+          row.remove();
+          urlRequests.delete(key);
+          notice.textContent = acp('externalComplete');
+        }
+      }
+      if (!message.method) {
+        for (const [id, row] of requests) {
+          if (row.parentRequest === message.id && row.parentRequest != null) cancelRequest(id);
+        }
+        return;
+      }
+      if (typeof message.method !== 'string' || message.id == null || requests.has(message.id)) return;
+      const connection = socket;
+      const respond = value => {
+        if (socket === connection && requests.get(message.id) === row) {
+          socket.send({ id: message.id, ...value });
+          removeRequest(message.id);
+        }
+      };
+      const row = h('div', { class: 'alert warn acp-request', 'data-method': message.method },
+        h('b', {}, message.params?.title || message.params?.toolCall?.title || message.method));
+      if (typeof message.params?.sessionId === 'string') row.dataset.sessionId = message.params.sessionId;
+      if (message.method === 'elicitation/create') row.parentRequest = message.params?.requestId;
+      requests.set(message.id, row);
+      if (version === 1 && clientEnv.supports(message.method)) {
+        try {
+          if (!sessionId || message.params?.sessionId !== sessionId) {
+            respond({ error: { code: -32602, message: 'ACP request does not belong to the current session' } });
+            return;
+          }
+          const operation = clientEnv.prepare(message.method, message.params);
+          if (operation.confirm) pendingRequests.append(row);
+          serveEnvironment(message, operation, row, respond);
+        } catch (error) {
+          respond({ error: { code: error.code || -32603, message: error.message } });
+        }
+      } else if (version && message.method === 'elicitation/create') {
+        showElicitation(message.params, row, respond);
+      } else if (message.method === 'session/request_permission') {
+        pendingRequests.append(row);
+        const options = Array.isArray(message.params?.options) ? message.params.options.filter(Boolean) : [];
+        row.append(h('div', { class: 'row wrap' }, options.map(({ name, optionId }) =>
+          h('button', { class: 'btn sm', type: 'button', onclick: () => respond({ result: { outcome: { outcome: 'selected', optionId } } }) }, name)),
+        button('reject', () => respond({ result: { outcome: { outcome: 'cancelled' } } }), 'sm')));
+      } else if (message.method.startsWith('_')) {
+        row.append(button('reject', () => respond({ error: { code: -32601, message: 'Method not supported' } }), 'sm'));
+        pendingRequests.append(row);
+      } else {
+        respond({ error: { code: -32601, message: 'Method not supported' } });
+      }
+    }
+
+    function showAuthStatus(status) {
+      if (!status?.state) return;
+      const label = { authenticated: 'signedIn', unauthenticated: 'signedOut', not_required: 'authNotRequired',
+        unknown: 'authUnknown' }[status.state];
+      const accounts = Array.isArray(status.accounts) ? status.accounts.map(account => account?.label).filter(Boolean) : [];
+      authStatus.textContent = [label ? acp(label) : status.state, ...accounts].join(' · ');
+    }
+
+    async function runAuthRequest(method, params) {
+      if (authBusy) return;
+      const connection = socket;
+      authBusy = true;
+      try {
+        await connection.request(method, params);
+        if (socket !== connection) return;
+        notice.textContent = method.endsWith('logout') ? acp('signedOut') : acp('signedIn');
+        if (authCanReport) await connection.request('auth/status', {}, showAuthStatus);
+      } catch (error) {
+        if (socket === connection) notice.textContent = error.message;
+      } finally {
+        if (socket === connection) authBusy = false;
+      }
+    }
+
+    function dismissAuthTerminal() {
+      authTerminal?.destroy();
+      authTerminal = null;
+      authPanel.replaceChildren();
+    }
+
+    function confirmTerminalLogin(method) {
+      if (authBusy) return;
+      dismissAuthTerminal();
+      const connection = socket;
+      const terminalArgs = method.args ?? [];
+      let variables;
+      try {
+        acpCommand(launch.cmd[0], terminalArgs);
+        variables = envMap(method.env, version);
+        if (nativePackage && Object.keys(variables).some(name => name.startsWith('ACP_'))) {
+          throw new Error(acp('reservedAuthEnv'));
+        }
+      } catch (error) {
+        notice.textContent = error.message;
+        return;
+      }
+      const dismiss = () => { authBusy = false; dismissAuthTerminal(); };
+      const approve = button('approve', async () => {
+        approve.disabled = true;
+        authBusy = true;
+        try {
+          const { mountTerminal } = await import('../components/terminal.js');
+          if (socket !== connection || !approve.isConnected || disposed) return;
+          const login = { ...launch, cmd: [...launch.cmd, ...terminalArgs], env: { ...launch.env, ...variables } };
+          const holder = h('div');
+          authPanel.replaceChildren(holder, button('dismiss', dismiss, 'sm'));
+          authTerminal = mountTerminal(holder, env.value, {
+            open: (cols, rows) => openACPTerminal(env.value, { ...login, cols, rows }),
+            onDisconnect: (code, failure) => {
+              authBusy = false;
+              if (socket !== connection) return;
+              if (code !== 0) { notice.textContent = failure || acp('terminalLoginFailed'); return; }
+              const restoreId = sessionId, restoreVersion = version;
+              restart = () => connect(null, restoreId, restoreVersion);
+              connection.close();
+            },
+          });
+        } catch (error) {
+          authBusy = false;
+          if (socket === connection) notice.textContent = error.message;
+        }
+      }, 'sm primary');
+      authPanel.append(h('b', {}, method.name), method.description ? h('p', { class: 'small muted' }, method.description) : null,
+        h('pre', { class: 'acp-trace' }, json({ command: command.value, args: terminalArgs, env: variables })),
+        h('div', { class: 'row wrap' }, approve, button('dismiss', dismiss, 'sm')));
+    }
+
+    async function connect(event, restoreId, preferredVersion) {
+      event?.preventDefault();
       if (socket) return;
       try {
         const argv = JSON.parse(args.value || '[]');
@@ -343,6 +570,12 @@ export default {
           ? binaryLaunch(nativePackage.agent, nativePackage.entry, nativePackage.platform, argv, envVars)
           : { cmd: [command.value.trim(), ...argv], env: envVars };
         launch = { ...invocation, work_dir: cwd.value.trim() };
+        const target = store.envs.find(item => item.id === env.value);
+        const commands = ['agentos-local', 'agentos-remote'].includes(target?.provider);
+        const os = store.nodes.find(item => item.id === target?.node_id)?.os;
+        terminalLogin = ['linux', 'darwin'].includes(os) && commands &&
+          !/\.(?:bat|cmd)$/i.test(command.value.trim());
+        clientEnv = acpEnvironment(env.value, launch.work_dir, { files: hasCap(target, 'files'), commands });
         notice.textContent = acp('connecting');
         trace.textContent = diagnostics.textContent = '';
         socket = connectACP(env.value, launch, {
@@ -358,19 +591,30 @@ export default {
             config.replaceChildren();
             showModes();
             auth.replaceChildren();
+            authStatus.replaceChildren();
+            authBusy = authCanReport = false;
+            dismissAuthTerminal();
+            clientEnv.close();
             for (const id of requests.keys()) removeRequest(id);
+            urlRequests.clear();
+            externalRequests.replaceChildren();
             if (reason || notice.textContent === acp('connecting') || wasReady) notice.textContent = reason || acp('disconnected');
             refreshButtons();
+            const resumeConnection = restart;
+            restart = null;
+            if (!disposed) resumeConnection?.();
           },
         });
         const connection = socket;
         refreshButtons();
         await connection.opened;
-        const requestedVersion = Number(protocol.value);
+        const requestedVersion = preferredVersion ?? Number(protocol.value);
         const agentOS = { name: 'agentos', version: '1.0.0' };
+        const elicitation = { form: {}, url: {} };
         const initialize = protocolVersion => connection.request('initialize', protocolVersion === 1
-          ? { protocolVersion, clientCapabilities: { session: { configOptions: { boolean: {} } } }, clientInfo: agentOS }
-          : { protocolVersion, capabilities: {}, info: agentOS });
+          ? { protocolVersion, clientCapabilities: { ...clientEnv.cap, elicitation,
+            ...(terminalLogin && { auth: { terminal: true } }), session: { configOptions: { boolean: {} } } }, clientInfo: agentOS }
+          : { protocolVersion, capabilities: { elicitation, ...(terminalLogin && { auth: { terminal: {} } }) }, info: agentOS });
         let info;
         try {
           info = await initialize(requestedVersion);
@@ -381,24 +625,37 @@ export default {
         if (socket !== connection) return;
         if (![1, 2].includes(info?.protocolVersion) || info.protocolVersion > requestedVersion)
           throw new Error(`Unexpected ACP protocol version: ${info?.protocolVersion}`);
+        if (requestedVersion === 2 && info.protocolVersion === 1) {
+          restart = () => connect(null, restoreId, 1);
+          connection.close();
+          return;
+        }
         version = info.protocolVersion;
         sessionCaps = version === 2
           ? { list: !!info.capabilities?.session, close: !!info.capabilities?.session }
           : info.agentCapabilities?.sessionCapabilities || {};
-        resumeMethod = version === 2 ? 'session/resume' : info.agentCapabilities?.loadSession
+        resumeMethod = version === 2 ? (sessionCaps.close ? 'session/resume' : null) : info.agentCapabilities?.loadSession
           ? 'session/load' : sessionCaps.resume ? 'session/resume' : null;
         notice.textContent = `ACP v${version} · ${acp('ready')}`;
-        for (const method of info.authMethods || []) {
+        const authMethods = Array.isArray(info.authMethods) ? info.authMethods : [];
+        for (const method of authMethods) {
+          if (!method) continue;
           const id = version === 2 ? method.methodId : method.id;
-          if (!id || method.type === 'terminal') continue;
-          auth.append(h('button', { type: 'button', class: 'btn sm', onclick: async () => {
-            try {
-              await connection.request(version === 2 ? 'auth/login' : 'authenticate', { methodId: id });
-              notice.textContent = acp('ready');
-            } catch (error) { notice.textContent = error.message; }
-          } }, method.name || id));
+          const type = method.type ?? (version === 1 ? 'agent' : '');
+          if (!id || (type !== 'agent' && !(type === 'terminal' && terminalLogin))) continue;
+          auth.append(h('button', { type: 'button', class: 'btn sm', title: method.description,
+            onclick: () => type === 'terminal' ? confirmTerminalLogin(method) :
+              runAuthRequest(version === 2 ? 'auth/login' : 'authenticate', { methodId: id }) }, method.name || id));
         }
+        if (version === 2 ? authMethods.length : info.agentCapabilities?.auth?.logout) {
+          auth.append(button('signOut', () => runAuthRequest(version === 2 ? 'auth/logout' : 'logout', {}), 'sm'));
+        }
+        authCanReport = version === 2 && info.capabilities?.auth?.status != null;
+        if (authCanReport) connection.request('auth/status', {}, showAuthStatus).catch(error => {
+          if (socket === connection) authStatus.textContent = error.message;
+        });
         refreshButtons();
+        if (restoreId && resumeMethod) await startSession(resumeMethod, restoreId);
       } catch (error) {
         socket?.close();
         notice.textContent = error.message;
@@ -440,6 +697,7 @@ export default {
       try {
         await connection.request('session/close', { sessionId });
         if (socket !== connection) return;
+        closeSessionView(sessionId);
         sessionId = turn = null;
         config.replaceChildren();
         showModes();
@@ -462,16 +720,19 @@ export default {
       try {
         const mcpServers = JSON.parse(mcp.value || '[]');
         if (!Array.isArray(mcpServers)) throw new Error(acp('arrayRequired'));
+        if (sessionId) closeSessionView(sessionId);
         clearSessionView();
         sessionId = id;
         activePrompt = Symbol();
         const params = { cwd: launch.work_dir, mcpServers, ...(id && { sessionId: id }) };
         if (version === 2 && method === 'session/resume') params.replayFrom = { type: 'start' };
-        const result = await connection.request(method, params);
+        await connection.request(method, params, result => {
+          sessionId = result?.sessionId || id;
+          showConfig(result?.configOptions || []);
+          if (version === 1 && !result?.configOptions?.some(option => option.category === 'mode')) showModes(result?.modes);
+        });
         if (socket !== connection) return;
-        session.value = sessionId = result?.sessionId || id;
-        if (result?.configOptions) showConfig(result.configOptions);
-        if (version === 1 && !result?.configOptions?.some(option => option.category === 'mode')) showModes(result?.modes);
+        session.value = sessionId || '';
         notice.textContent = acp('ready');
       } catch (error) {
         if (socket === connection) {
@@ -504,6 +765,7 @@ export default {
       } catch (error) {
         if (socket !== connection) return;
         if (turn === key) turn = null;
+        if (error.code === -32000 && !prompt.value) prompt.value = text;
         notice.textContent = error.message;
       }
       refreshButtons();
