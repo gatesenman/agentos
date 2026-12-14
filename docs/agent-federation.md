@@ -41,7 +41,8 @@ through a node.
 
 The workbench negotiates ACP v1 or v2. Select ACP v1 explicitly for adapters that require a v1
 initialization request. It supports agent-managed login, text prompts, cancellation, permission
-decisions, and listing, resuming and closing sessions when advertised by the adapter. Advanced setup
+decisions, and listing, resuming and closing sessions when advertised by the adapter. Session settings,
+plans and tool status appear as the agent reports them. Advanced setup
 accepts the protocol's `mcpServers` JSON array. The protocol panel can send JSON-RPC requests,
 notifications, and responses for additional adapter operations. Client-side filesystem, terminal,
 and interactive terminal authentication are currently unavailable.

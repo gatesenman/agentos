@@ -44,7 +44,13 @@ export function connectACP(envId, launch, { onMessage, onDiagnostic, onClose }) 
       if (call) {
         pending.delete(msg.id);
         if (msg.error) call.reject(Object.assign(new Error(msg.error.message), { code: msg.error.code }));
-        else call.resolve(msg.result);
+        else {
+          try {
+            // Apply state changes before processing any subsequent notification in this chunk.
+            call.onResult?.(msg.result);
+            call.resolve(msg.result);
+          } catch (error) { call.reject(error); }
+        }
       }
       onMessage(msg);
     }
@@ -68,12 +74,12 @@ export function connectACP(envId, launch, { onMessage, onDiagnostic, onClose }) 
     }),
     close: () => ws.close(),
     send,
-    request(method, params) {
+    request(method, params, onResult) {
       const id = `agentos-${++nextId}`;
       return new Promise((resolve, reject) => {
         try {
           send({ id, method, params });
-          pending.set(id, { resolve, reject });
+          pending.set(id, { resolve, reject, onResult });
         } catch (err) { reject(err); }
       });
     },

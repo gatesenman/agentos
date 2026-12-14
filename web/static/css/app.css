@@ -664,6 +664,8 @@ button.gcard:not(.on):not(.unavailable):hover{background:var(--card-hover);borde
 .acp-picker,.acp-setup{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
 .acp-picker input,.acp-picker select,.acp-setup input,.acp-setup select,.acp-panel textarea{width:100%;min-width:0}
 .acp-transcript,.acp-trace{margin:0;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.acp-activity{max-height:180px;overflow:auto;overflow-wrap:anywhere}
+.acp-activity:empty,.acp-mode[hidden]{display:none}
 .acp-transcript{display:flex;flex-direction:column;gap:8px;min-height:76px;padding:8px;background:var(--layer-alt);border-radius:var(--r2)}
 .acp-message{max-width:90%;border-radius:var(--r2);padding:6px 9px;background:var(--card);color:var(--text)}
 .acp-message.user{align-self:flex-end;background:var(--accent-subtle)}

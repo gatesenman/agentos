@@ -30,8 +30,8 @@ export default {
   get title() { return acp('title'); },
   render(el, params) {
     let socket, sessionId, version, turn, launch, nativePackage, agents = [], activePrompt, disposed = false, managing = false;
-    let sessionCaps = {}, resumeMethod, nextCursor, listing = false;
-    const messages = new Map(), requests = new Map();
+    let sessionCaps = {}, resumeMethod, nextCursor, listing = false, currentMode;
+    const messages = new Map(), requests = new Map(), tools = new Map(), plans = new Map();
     const env = h('select', { name: 'environment', required: true });
     const cwd = h('input', { name: 'cwd', required: true, placeholder: '/workspace', autocomplete: 'off' });
     const command = h('input', { name: 'command', required: true, autocomplete: 'off', oninput: () => {
@@ -60,6 +60,12 @@ export default {
     const list = button('listSessions', () => listSessions());
     const more = button('moreSessions', () => listSessions(nextCursor), 'sm');
     const history = h('div', { class: 'row wrap' });
+    const config = h('div', { class: 'row wrap' });
+    const legacyMode = h('select', { 'aria-label': acp('mode') });
+    const modeField = field('mode', legacyMode);
+    modeField.classList.add('acp-mode');
+    modeField.hidden = true;
+    const activity = h('div', { class: 'col acp-activity' });
     const cancel = button('cancelTurn', () => socket.send({ method: 'session/cancel', params: { sessionId } }));
     const disconnect = button('disconnect', () => socket?.close());
     const sendPrompt = h('button', { class: 'btn primary', type: 'submit', 'data-acp': 'send' }, acp('send'));
@@ -83,7 +89,8 @@ export default {
       h('section', { class: 'card acp-panel' }, h('h2', {}, acp('connection')), setup, notice, auth,
         h('details', {}, h('summary', {}, acp('mcpServers')), field('mcpServers', mcp))),
       h('section', { class: 'card acp-panel' }, h('h2', {}, acp('transcript')),
-        h('div', { class: 'row wrap' }, create, list, session, resume, closeSession), history, incoming, pendingRequests,
+        h('div', { class: 'row wrap' }, create, list, session, resume, closeSession),
+        history, modeField, config, incoming, activity, pendingRequests,
         h('form', { class: 'col', onsubmit: send }, prompt, h('div', { class: 'row wrap' }, sendPrompt, cancel))),
       h('details', { class: 'card acp-panel' }, h('summary', {}, acp('rpc')),
         trace, field('agentOutput', diagnostics), raw, sendRaw));
@@ -158,6 +165,107 @@ export default {
       incoming.scrollTop = incoming.scrollHeight;
     }
 
+    function clearSessionView() {
+      messages.clear();
+      tools.clear();
+      plans.clear();
+      for (const section of [incoming, activity, config]) section.replaceChildren();
+      showModes();
+    }
+
+    function showModes(modes) {
+      modeField.hidden = !modes?.availableModes?.length;
+      legacyMode.replaceChildren();
+      if (modeField.hidden) return;
+      for (const mode of modes.availableModes) {
+        legacyMode.append(h('option', { value: mode.id, title: mode.description }, mode.name));
+      }
+      legacyMode.value = currentMode = modes.currentModeId;
+    }
+
+    legacyMode.addEventListener('change', async () => {
+      const connection = socket, id = sessionId;
+      if (!connection || !id) return;
+      const selected = legacyMode.selectedOptions[0];
+      legacyMode.disabled = true;
+      try {
+        await connection.request('session/set_mode', { sessionId: id, modeId: selected.value }, () => {
+          if (selected.isConnected) legacyMode.value = currentMode = selected.value;
+        });
+      } catch (error) {
+        if (socket === connection && sessionId === id && selected.isConnected) {
+          notice.textContent = error.message;
+          legacyMode.value = currentMode;
+        }
+      } finally { legacyMode.disabled = false; }
+    });
+
+    function showConfig(options) {
+      config.replaceChildren();
+      for (const option of options || []) {
+        const configId = version === 2 ? option.configId : option.id;
+        const boolean = option.type === 'boolean';
+        if (!configId || (!boolean && option.type !== 'select')) continue;
+        const choice = item => h('option', { value: item.value, title: item.description }, item.name);
+        const control = boolean
+          ? h('select', {}, h('option', { value: 'false' }, acp('off')), h('option', { value: 'true' }, acp('on')))
+          : h('select', {}, (option.options || []).map(item => Array.isArray(item.options)
+            ? h('optgroup', { label: item.name }, item.options.map(choice)) : choice(item)));
+        control.value = String(option.currentValue);
+        control.addEventListener('change', async () => {
+          const connection = socket, id = sessionId;
+          if (!connection || !id) return;
+          const value = boolean ? control.value === 'true' : control.value;
+          const params = { sessionId: id, configId, value };
+          if (boolean || version === 2) params.type = boolean ? 'boolean' : 'id';
+          control.disabled = true;
+          try {
+            await connection.request('session/set_config_option', params, result => {
+              if (socket === connection && sessionId === id) showConfig(result.configOptions);
+            });
+          } catch (error) {
+            if (socket === connection && sessionId === id) {
+              notice.textContent = error.message;
+              control.value = String(option.currentValue);
+            }
+          } finally { control.disabled = false; }
+        });
+        config.append(h('label', { class: 'field', title: option.description }, h('b', {}, option.name), control));
+      }
+    }
+
+    function showActivity(update) {
+      if (['tool_call', 'tool_call_update'].includes(update.sessionUpdate) && update.toolCallId) {
+        const id = update.toolCallId;
+        const entry = tools.get(id) || { row: h('div', { class: 'row wrap small' }) };
+        if (Object.hasOwn(update, 'title')) entry.title = update.title;
+        if (Object.hasOwn(update, 'status')) entry.status = update.status;
+        entry.row.replaceChildren(h('b', {}, entry.title || id), h('span', { class: 'muted' }, entry.status || ''));
+        if (!tools.has(id)) {
+          tools.set(id, entry);
+          activity.append(entry.row);
+        }
+      }
+      if (update.sessionUpdate === 'plan_removed') {
+        plans.get(update.planId)?.remove();
+        plans.delete(update.planId);
+        return;
+      }
+      const plan = update.sessionUpdate === 'plan' ? { type: 'items', planId: 'legacy', entries: update.entries } :
+        update.sessionUpdate === 'plan_update' ? update.plan : null;
+      if (!plan || !['items', 'markdown'].includes(plan.type)) return;
+      const id = plan.planId;
+      const row = plans.get(id) || h('details', {});
+      if (!plans.has(id)) {
+        plans.set(id, row);
+        activity.append(row);
+      }
+      row.replaceChildren(h('summary', {}, acp('plan')), plan.type === 'markdown'
+        ? h('pre', { class: 'acp-trace' }, plan.content)
+        : h('ul', {}, (plan.entries || []).map(entry => h('li', {}, entry.content,
+          h('span', { class: 'muted' }, ' · ' + entry.status)))));
+    }
+
     function showUpdate({ sessionId: id, update }) {
       if (!update || id !== sessionId) return;
       if (update.sessionUpdate === 'state_update' && ['running', 'requires_action'].includes(update.state)) {
@@ -169,6 +277,9 @@ export default {
         refreshButtons();
       }
       const kind = update.sessionUpdate;
+      if (kind === 'config_option_update') showConfig(update.configOptions);
+      if (kind === 'current_mode_update' && !modeField.hidden) legacyMode.value = currentMode = update.currentModeId;
+      showActivity(update);
       if (!/^(agent|user)_message(_chunk)?$/.test(kind)) return;
       if (!Object.hasOwn(update, 'content')) return;
       const blocks = Array.isArray(update.content) ? update.content : [update.content];
@@ -244,6 +355,8 @@ export default {
             resumeMethod = nextCursor = null;
             listing = managing = false;
             history.replaceChildren();
+            config.replaceChildren();
+            showModes();
             auth.replaceChildren();
             for (const id of requests.keys()) removeRequest(id);
             if (reason || notice.textContent === acp('connecting') || wasReady) notice.textContent = reason || acp('disconnected');
@@ -256,7 +369,7 @@ export default {
         const requestedVersion = Number(protocol.value);
         const agentOS = { name: 'agentos', version: '1.0.0' };
         const initialize = protocolVersion => connection.request('initialize', protocolVersion === 1
-          ? { protocolVersion, clientCapabilities: {}, clientInfo: agentOS }
+          ? { protocolVersion, clientCapabilities: { session: { configOptions: { boolean: {} } } }, clientInfo: agentOS }
           : { protocolVersion, capabilities: {}, info: agentOS });
         let info;
         try {
@@ -328,6 +441,8 @@ export default {
         await connection.request('session/close', { sessionId });
         if (socket !== connection) return;
         sessionId = turn = null;
+        config.replaceChildren();
+        showModes();
         notice.textContent = acp('sessionClosed');
       } catch (error) {
         if (socket === connection) notice.textContent = error.message;
@@ -347,8 +462,7 @@ export default {
       try {
         const mcpServers = JSON.parse(mcp.value || '[]');
         if (!Array.isArray(mcpServers)) throw new Error(acp('arrayRequired'));
-        incoming.replaceChildren();
-        messages.clear();
+        clearSessionView();
         sessionId = id;
         activePrompt = Symbol();
         const params = { cwd: launch.work_dir, mcpServers, ...(id && { sessionId: id }) };
@@ -356,6 +470,8 @@ export default {
         const result = await connection.request(method, params);
         if (socket !== connection) return;
         session.value = sessionId = result?.sessionId || id;
+        if (result?.configOptions) showConfig(result.configOptions);
+        if (version === 1 && !result?.configOptions?.some(option => option.category === 'mode')) showModes(result?.modes);
         notice.textContent = acp('ready');
       } catch (error) {
         if (socket === connection) {
