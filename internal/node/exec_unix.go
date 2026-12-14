@@ -16,6 +16,12 @@ type ptyProc struct {
 	ptmx *os.File
 }
 
+func supportsPTY() bool { return true }
+
+func execCommand(argv []string) (*exec.Cmd, error) {
+	return exec.Command(argv[0], argv[1:]...), nil
+}
+
 func startExec(cmd *exec.Cmd, tty bool, cols, rows int) (execProc, error) {
 	if tty {
 		f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}) // setsid: own process group

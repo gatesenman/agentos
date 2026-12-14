@@ -45,7 +45,7 @@ type Server struct {
 	logRings map[string]*logs.Ring      // owned by handlers_logs.go (M3)
 	envs     *envManager                // environments (envs.go, handlers_envs.go)
 	stacksH  *stacks.Handler            // stack installs (handlers_stacks.go)
-	fed      *fedState                 // A2A/ACP federation (handlers_agents_fed.go)
+	fed      *fedState                  // A2A/ACP federation (handlers_agents_fed.go)
 }
 
 func New(cfg Config, st store.Store, a auth.Authenticator) *Server {
@@ -73,19 +73,20 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET "+api.PathNodeConnect, s.requireNode(http.HandlerFunc(s.handleNodeConnect)))
 	mux.Handle("GET "+api.PathNodeTunnel+"{session}", s.requireNode(http.HandlerFunc(s.handleNodeTunnel)))
 
-	s.routesAuth(mux, authed)                                                                                      // handlers_auth.go    (M7)
-	s.routesNodes(mux, authed)                                                                                     // handlers_nodes.go   (core)
-	s.routesAgents(mux, authed)                                                                                    // handlers_agents.go  (core)
-	s.routesAgentsFed(mux, authed)                                                                                 // handlers_agents_fed.go
-	s.routesLogs(mux, authed)                                                                                      // handlers_logs.go    (M3)
-	s.routesStats(mux, authed)                                                                                     // handlers_stats.go   (M2)
-	s.routesDesktop(mux, authed)                                                                                   // handlers_desktop.go (M4)
-	s.routesEvents(mux, authed)                                                                                    // events.go           (core)
-	s.routesEnvs(mux, authed)                                                                                      // handlers_envs.go    (core, phase 2)
+	s.routesAuth(mux, authed)                                                                                                                       // handlers_auth.go    (M7)
+	s.routesNodes(mux, authed)                                                                                                                      // handlers_nodes.go   (core)
+	s.routesAgents(mux, authed)                                                                                                                     // handlers_agents.go  (core)
+	s.routesAgentsFed(mux, authed)                                                                                                                  // handlers_agents_fed.go
+	s.routesLogs(mux, authed)                                                                                                                       // handlers_logs.go    (M3)
+	s.routesStats(mux, authed)                                                                                                                      // handlers_stats.go   (M2)
+	s.routesDesktop(mux, authed)                                                                                                                    // handlers_desktop.go (M4)
+	s.routesEvents(mux, authed)                                                                                                                     // events.go           (core)
+	s.routesEnvs(mux, authed)                                                                                                                       // handlers_envs.go    (core, phase 2)
 	s.stacksH = s.routesStacks(mux, authed, stacks.Deps{Open: s.openEnv, Log: s.envLog, Done: s.onStackInstalled, AfterDetect: s.afterStackDetect}) // handlers_stacks.go (E)
-	s.routesPresets(mux, authed)                                                                                   // presets.go
+	s.routesPresets(mux, authed)                                                                                                                    // presets.go
 
 	s.routesVMStorage(mux, authed)
+	mux.Handle("GET /api/v1/acp/registry", authed(serveACPRegistry))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such endpoint")

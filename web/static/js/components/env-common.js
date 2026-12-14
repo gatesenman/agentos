@@ -1,6 +1,6 @@
 // Shared environment helpers (owned by M6): kind icons, group labels, join commands panel.
 import { h, icon, copyText, fmtBytes, fmtPct } from '../util.js';
-import { hostOf, store } from '../store.js';
+import { hasCap, hostOf, store } from '../store.js';
 import { t, getLang } from '../i18n.js';
 
 export const GROUP_ORDER = ['Agent OS', '本机虚拟机', '容器', '虚拟机', '移动设备', '云沙箱'];
@@ -10,7 +10,27 @@ export const KIND_ICON = { agentos: 'server', container: 'container', vm: 'vm', 
 export const kindIcon = (k) => KIND_ICON[k] || 'env';
 export const envGroup = (e) => e.provider_info?.group || t('envs.otherGroup');
 export const envIcon = (e) => kindIcon(e.provider_info?.kind);
-export const CAP_KEYS = ['lifecycle', 'exec', 'files', 'desktop.vnc', 'desktop.screen', 'metrics', 'agents', 'install-agentos'];
+export const hasDesktopStream = (e) => hasCap(e, 'desktop.vnc') || hasCap(e, 'desktop.screen');
+export const isProvisioning = (e) => e.busy ? e.busy === 'provisioning' : e.state === 'creating';
+export function provisionStageLabel(e) {
+  const stage = e.provision_stage || (e.provider === 'hyperv' ? e.config?.phase : '');
+  switch (stage) {
+    case 'download': return t(e.config?.disk_image_path ? 'vm.phase.copyDisk' : 'vm.phase.download');
+    case 'verify': return t('vm.phase.verify');
+    case 'copy_disk': return t('vm.phase.copyDisk');
+    case 'prepare_image': return t(e.provider === 'hyperv' && !e.config?.disk_image ? 'vm.phase.prepareMedia' : 'vm.phase.prepareImage');
+    case 'create': return t(e.provider === 'hyperv' ? 'vm.phase.create' : 'wiz.creating');
+    case 'install': return t(e.provider === 'macosvm' ? 'vm.phase.macosInstall' : 'vm.phase.install');
+    case 'configure': return t('vm.phase.configure');
+    case 'boot': return t('vm.phase.boot');
+    case 'desktop': return t('vm.phase.desktop');
+    default: return t('vm.phase.prepare');
+  }
+}
+export const hasNativeConsole = (e) => e.provider === 'hyperv' && e.config?.backend !== 'qemu-wsl';
+export const canOpenDesktop = (e) => e.state === 'running' && !e.busy &&
+  ![true, 'true'].includes(e.config?.needs_iso) && (hasDesktopStream(e) || hasNativeConsole(e));
+export const CAP_KEYS = ['lifecycle', 'exec', 'files', 'desktop.vnc', 'desktop.screen', 'metrics', 'agents', 'install-agentos', 'disk.snapshots'];
 export const capChip = (c, on = true) => h('span', { class: 'chip' + (on ? '' : ' off'), title: t('cap.' + c + '.d') }, t('cap.' + c));
 const CAP_IC = { lifecycle: 'power', exec: 'terminal', files: 'folder', 'desktop.vnc': 'screen', 'desktop.screen': 'monitor', metrics: 'pulse', agents: 'bot', 'install-agentos': 'install' };
 export const capItem = (c, on = true) => h('div', { class: 'cap' + (on ? '' : ' off'), title: t('cap.' + c + '.d'), 'data-cap': c }, icon(on ? 'check' : 'x'), h('span', { class: 'ci' }, icon(CAP_IC[c] || 'info')), t('cap.' + c));

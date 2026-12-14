@@ -27,6 +27,39 @@ ACP development is winding down in favor of A2A. AgentOS still supports:
 
 Use this for existing BeeACP deployments until they migrate.
 
+## Agent Client Protocol (stdio)
+
+Open **Environment & AI Tools → ACP Agents** to browse the official ACP Registry or connect a custom adapter.
+Select a running computer with command execution and enter an absolute workspace path on that computer.
+Registry adapters distributed through npm or PyPI prefill the arguments and environment for `npx` or `uvx`.
+Install the corresponding runner on the selected computer first. For native binaries, select the target
+platform. AgentOS downloads the HTTPS package in the target environment, checks the SHA-256 digest when
+published by the registry, and reuses the local package on subsequent connections. Native downloads
+use curl and the platform's archive tools. You can also open the download link and enter the path to
+an existing installation. An updated AgentOS node is required when the environment runs commands
+through a node.
+
+The workbench negotiates ACP v1 or v2. It supports text prompts, cancellation, permission
+decisions, and listing, resuming and closing sessions where supported by the adapter. Session settings,
+plans and tool status appear as the agent reports them. Advanced setup accepts the protocol's
+`mcpServers` JSON array. Use the protocol panel to send JSON-RPC requests, notifications and responses
+for adapter extensions.
+
+- **ACP v1 files and commands.** The workbench requests approval for every text-file read or write and
+  every command launch. It shows the absolute target path or working directory and flags paths outside
+  the selected workspace. Path checks in the workbench are lexical. The environment resolves symlinks
+  and junctions. Files are limited to 2 MiB of UTF-8 text. AgentOS nodes support up to eight terminal
+  handles per connection, with up to 1 MiB of retained output per terminal. Windows nodes use pipes for
+  command terminals.
+- **Login.** Both versions support agent-managed login. Linux and macOS AgentOS nodes also support
+  interactive terminal login. After approval, AgentOS launches the same adapter in the same environment
+  with the advertised login arguments and variables. Successful exit reconnects the adapter and resumes
+  the prior session when supported. Windows nodes with ConPTY (Windows 10 version 1809 and later)
+  advertise terminal login after the node is upgraded.
+  ACP v2 can report authentication status, and both versions offer logout where the adapter supports it.
+- **Elicitation.** ACP v1 and v2 can ask for structured answers or open an external HTTPS page.
+  The workbench displays the complete URL and waits for consent before opening it.
+
 ## HTTP API
 
 Base: `/api/v1/federation/agents` (auth required).

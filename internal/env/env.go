@@ -32,9 +32,10 @@ const (
 	CapFiles         Capability = "files"
 	CapDesktopVNC    Capability = "desktop.vnc"
 	CapDesktopScreen Capability = "desktop.screen"
+	CapDiskSnapshots Capability = "disk.snapshots"
 	CapMetrics       Capability = "metrics"
-	CapAgents        Capability = "agents"           // native agent supervision (Agent OS)
-	CapInstallAgent  Capability = "install-agentos"  // can bootstrap an Agent OS node inside
+	CapAgents        Capability = "agents"          // native agent supervision (Agent OS)
+	CapInstallAgent  Capability = "install-agentos" // can bootstrap an Agent OS node inside
 )
 
 type State string
@@ -49,8 +50,8 @@ const (
 
 // ProviderInfo is what the UI lists in the "new environment" wizard.
 type ProviderInfo struct {
-	Type         string          `json:"type"`  // e.g. "agentos-local","agentos-remote","docker","ssh"
-	Name         string          `json:"name"`  // zh-CN display name
+	Type         string          `json:"type"` // e.g. "agentos-local","agentos-remote","docker","ssh"
+	Name         string          `json:"name"` // zh-CN display name
 	Kind         Kind            `json:"kind"`
 	Group        string          `json:"group"` // 本机 | 容器 | 虚拟机 | 云沙箱 | Agent OS
 	Description  string          `json:"description"`
@@ -63,8 +64,8 @@ type Record struct {
 	ID        string            `json:"id"`
 	Name      string            `json:"name"`
 	Provider  string            `json:"provider"`
-	Config    json.RawMessage   `json:"config"`         // secrets stripped when sent to UI
-	Stack     string            `json:"stack,omitempty"` // stack template id
+	Config    json.RawMessage   `json:"config"`            // secrets stripped when sent to UI
+	Stack     string            `json:"stack,omitempty"`   // stack template id
 	NodeID    string            `json:"node_id,omitempty"` // Agent OS node bound to this env (native or bootstrapped)
 	Labels    map[string]string `json:"labels,omitempty"`
 	State     State             `json:"state"`
@@ -81,12 +82,13 @@ type Status struct {
 }
 
 type ExecRequest struct {
-	Cmd     []string          `json:"cmd"`
-	Env     map[string]string `json:"env,omitempty"`
-	WorkDir string            `json:"work_dir,omitempty"`
-	TTY     bool              `json:"tty,omitempty"`
-	Cols    int               `json:"cols,omitempty"`
-	Rows    int               `json:"rows,omitempty"`
+	Cmd            []string          `json:"cmd"`
+	Env            map[string]string `json:"env,omitempty"`
+	WorkDir        string            `json:"work_dir,omitempty"`
+	TTY            bool              `json:"tty,omitempty"`
+	Cols           int               `json:"cols,omitempty"`
+	Rows           int               `json:"rows,omitempty"`
+	SeparateStderr bool              `json:"separate_stderr,omitempty"`
 }
 
 type ExecSession interface {

@@ -67,8 +67,23 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 	if rows <= 0 {
 		rows = 30
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd, err := execCommand(argv)
+	if err != nil {
+		return sendErr(c, err)
+	}
 	cmd.Dir, cmd.Env = cwd, append(env, "TERM=xterm-256color")
+	var stderrR *io.PipeReader
+	var stderrW *io.PipeWriter
+	if params["separate_stderr"] == "1" && params["tty"] != "1" {
+		c.SetWriteDeadline(deadline())
+		if err := c.WriteMessage(websocket.TextMessage, []byte(`{"type":"stdio_ready"}`)); err != nil {
+			return err
+		}
+		stderrR, stderrW = io.Pipe()
+		defer stderrR.Close()
+		defer stderrW.Close()
+		cmd.Stderr = stderrW
+	}
 	p, err := startExec(cmd, params["tty"] == "1", cols, rows)
 	if err != nil {
 		return sendErr(c, err)
@@ -81,13 +96,46 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 		c.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		return c.WriteMessage(t, b)
 	}
+	stderrDone := make(chan struct{})
+	if stderrR != nil {
+		go func() {
+			defer close(stderrDone)
+			buf := make([]byte, 4096)
+			for {
+				n, err := stderrR.Read(buf)
+				if n > 0 {
+					data, _ := json.Marshal(struct {
+						Type string `json:"type"`
+						Data []byte `json:"data"`
+					}{"stderr", buf[:n]})
+					if write(websocket.TextMessage, data) != nil {
+						p.Kill()
+						stderrR.Close()
+						return
+					}
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+	} else {
+		close(stderrDone)
+	}
 	outDone := make(chan struct{})
 	go func() { // output -> ws
 		defer close(outDone)
+		output := p.Output()
+		if closer, ok := output.(io.Closer); ok {
+			defer closer.Close()
+		}
 		buf := make([]byte, 32*1024)
 		for {
-			k, err := p.Output().Read(buf)
+			k, err := output.Read(buf)
 			if k > 0 && write(websocket.BinaryMessage, append([]byte(nil), buf[:k]...)) != nil {
+				p.Kill()
+				// ConPTY can write a final screen update while it closes.
+				io.Copy(io.Discard, output)
 				return
 			}
 			if err != nil {
@@ -120,10 +168,16 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 				p.Resize(m.Cols, m.Rows)
 			case "eof":
 				p.Stdin().Close()
+			case "stop":
+				p.Kill()
 			}
 		}
 	}()
 	code, werr := p.Wait()
+	if stderrW != nil {
+		stderrW.Close()
+		<-stderrDone
+	}
 	select { // drain remaining output (pty readers may block: bounded wait)
 	case <-outDone:
 	case <-time.After(2 * time.Second):
@@ -157,7 +211,10 @@ func startPipes(cmd *exec.Cmd) (*pipeProc, error) {
 		return nil, err
 	}
 	pr, pw := io.Pipe()
-	cmd.Stdout, cmd.Stderr = pw, pw
+	cmd.Stdout = pw
+	if cmd.Stderr == nil {
+		cmd.Stderr = pw
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

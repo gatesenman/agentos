@@ -3,15 +3,38 @@
 package node
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
-// Windows: no ConPTY yet (0.1.2 still uses pipes for tty exec).
-// ConPTY needs cgo-free bindings to kernel32 CreatePseudoConsole; tracked for 0.2.
-// Interactive programs (vim, shells with line editing) may display poorly until then.
+func execCommand(argv []string) (*exec.Cmd, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if !strings.EqualFold(argv[0], "npx") || cmd.Err != nil || !strings.EqualFold(filepath.Ext(cmd.Path), ".cmd") {
+		return cmd, nil
+	}
+	// The Windows npm shim is a batch file. Launch its JavaScript entry with
+	// Node directly so registry arguments go through CreateProcess unchanged.
+	dir := filepath.Dir(cmd.Path)
+	entry := filepath.Join(dir, "node_modules", "npm", "bin", "npx-cli.js")
+	if _, err := os.Stat(entry); err != nil {
+		return nil, fmt.Errorf("locate npm's npx entry: %w", err)
+	}
+	node := filepath.Join(dir, "node.exe")
+	if _, err := os.Stat(node); err != nil {
+		node = "node.exe"
+	}
+	return exec.Command(node, append([]string{entry}, argv[1:]...)...), nil
+}
+
 func startExec(cmd *exec.Cmd, tty bool, cols, rows int) (execProc, error) {
+	if tty && supportsPTY() {
+		return startConPTY(cmd, cols, rows)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 	return startPipes(cmd)
 }

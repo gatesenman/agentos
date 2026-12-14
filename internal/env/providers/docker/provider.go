@@ -101,6 +101,8 @@ func init() { env.Register(provider{}) }
 // New returns the provider (also registered as "docker" in init).
 func New() env.Provider { return provider{} }
 
+func (provider) ResumeCreate(*env.Record) bool { return true }
+
 // ProvisionTimeout implements env.ProvisionTimeouter: first-time desktop
 // image build (apt install XFCE) commonly exceeds the server default 10m,
 // especially behind CN mirrors / slow links.
@@ -269,6 +271,7 @@ func ensureImage(ctx context.Context, cl *client, ref string) error {
 	if tag != "" {
 		q.Set("tag", tag)
 	}
+	env.ReportProvisionStage(ctx, env.ProvisionDownload)
 	env.Logf(ctx, "info", "拉取镜像 / pulling image %s", ref)
 	resp, err := cl.do(ctx, "POST", "/images/create", q, nil, "")
 	if err != nil {
@@ -399,10 +402,12 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	}
 	cl, _ := newClient(c.Host)
 	defer cl.close()
+	env.ReportProvisionStage(ctx, env.ProvisionPrepareImage)
 	if err := ensureImage(ctx, cl, c.Image); err != nil {
 		return err
 	}
 	name := containerName(rec.ID)
+	env.ReportProvisionStage(ctx, env.ProvisionCreate)
 	env.Logf(ctx, "info", "创建容器 / creating container %s (%s)", name, c.Image)
 	var created struct{ Id string }
 	err = cl.json(ctx, "POST", "/containers/create", url.Values{"name": {name}}, c.createBody(rec.ID, cl), &created)
@@ -416,22 +421,31 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		return fmt.Errorf("创建容器失败: %w", err)
 	}
 	c.ContainerID = created.Id
+	raw, err := mergeConfig(rec.Config, map[string]any{"container_id": c.ContainerID, "vnc_port": 0})
+	if err != nil {
+		return err
+	}
+	rec.Config = raw
+	env.SaveConfig(ctx, raw)
+	env.ReportProvisionStage(ctx, env.ProvisionBoot)
 	if err := cl.json(ctx, "POST", "/containers/"+created.Id+"/start", nil, nil, nil); err != nil {
-		cl.json(context.Background(), "DELETE", "/containers/"+created.Id, url.Values{"force": {"1"}, "v": {"1"}}, nil, nil)
+		// Preserve the owned container and its volumes. The next attempt
+		// reuses it even if Docker started it before returning an error.
 		return fmt.Errorf("启动容器失败: %w", err)
 	}
 	if c.Desktop {
+		env.ReportProvisionStage(ctx, env.ProvisionDesktop)
+		instance := dockerEnv{cl: cl, cfg: c, id: created.Id}
+		if err := instance.waitForDesktop(ctx); err != nil {
+			return fmt.Errorf("容器已启动，但桌面未就绪 / container started but desktop is unavailable: %w", err)
+		}
 		var ins inspect
 		if err := cl.json(ctx, "GET", "/containers/"+created.Id+"/json", nil, nil, &ins); err == nil {
 			c.VNCPort = ins.hostPort("5900/tcp")
 		}
 	}
-	raw, err := mergeConfig(rec.Config, map[string]any{"container_id": c.ContainerID, "vnc_port": c.VNCPort})
-	if err != nil {
-		return err
-	}
-	rec.Config = raw
-	return nil
+	rec.Config, err = mergeConfig(rec.Config, map[string]any{"vnc_port": c.VNCPort})
+	return err
 }
 
 // mergeConfig sets keys on the raw JSON object, preserving unknown fields.

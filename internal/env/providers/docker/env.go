@@ -318,6 +318,55 @@ func parseStatList(out string) []env.FileInfo {
 // container IP when the daemon is local on Linux, otherwise via the published host port.
 // When virtual_desktop is set (linux-desktop stack on a headless image), start Xvfb+
 // x11vnc inside the container on demand and relay over docker exec.
+// waitForDesktop checks the RFB greeting, since a running container can
+// still be starting its desktop server. It does not establish a VNC session.
+func (e *dockerEnv) waitForDesktop(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		lastErr := e.checkDesktopGreeting(ctx)
+		if lastErr == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %v", ctx.Err(), lastErr)
+		case <-ticker.C:
+		}
+	}
+}
+
+func (e *dockerEnv) checkDesktopGreeting(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := e.Desktop(ctx, "vnc")
+	if err != nil {
+		return err
+	}
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		conn.Close()
+		close(closed)
+	})
+	defer func() {
+		if stop() {
+			conn.Close()
+		} else {
+			<-closed
+		}
+	}()
+	var greeting [12]byte
+	if _, err := io.ReadFull(conn, greeting[:]); err != nil {
+		return err
+	}
+	if !bytes.HasPrefix(greeting[:], []byte("RFB 003.")) || greeting[11] != '\n' {
+		return errors.New("invalid VNC greeting")
+	}
+	return nil
+}
+
 func (e *dockerEnv) Desktop(ctx context.Context, kind string) (io.ReadWriteCloser, error) {
 	if kind != "vnc" {
 		return nil, env.ErrUnsupported

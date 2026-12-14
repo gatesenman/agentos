@@ -117,8 +117,9 @@ type TunnelOpen struct {
 // PathNodeTunnel+session) with these kinds; directory listing is a control
 // request. See docs/protocol.md §6.
 const (
-	CapExec  = "exec"  // node supports TunnelExec
-	CapFiles = "files" // node supports TunnelFileGet/TunnelFilePut + MsgFsList
+	CapExec  = "exec"     // node supports TunnelExec
+	CapPTY   = "exec.pty" // node supports a real terminal for TunnelExec
+	CapFiles = "files"    // node supports TunnelFileGet/TunnelFilePut + MsgFsList
 
 	// TunnelExec params: "cmd" (JSON array, required), "env" (JSON object),
 	// "cwd", "tty" ("1"), "cols", "rows". Framing = /envs/{id}/exec WebSocket:

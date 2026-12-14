@@ -375,6 +375,7 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		return nil
 	}
 
+	env.ReportProvisionStage(ctx, env.ProvisionConfigure)
 	env.Logf(ctx, "info", "配置虚拟机资源：%d CPU / %d MB 内存 / 分辨率 %s", cfg.CPUs, cfg.MemoryMB, cfg.Display)
 	if _, err := cmd(ctx, "set", cfg.VMName,
 		"--cpu", strconv.Itoa(cfg.CPUs),
@@ -389,6 +390,7 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		tartPath: d.TartPath,
 		command:  cmd,
 	}
+	env.ReportProvisionStage(ctx, env.ProvisionBoot)
 	env.Logf(ctx, "info", "正在启动 macOS 桌面虚拟机 %s...", cfg.VMName)
 	return inst.Start(ctx)
 }
@@ -411,12 +413,15 @@ func prepareTartVM(ctx context.Context, cmd cmdRunner, cfg Config) (running bool
 		if !templateFound {
 			return false, fmt.Errorf("未找到本地 macOS 模板 %q", cfg.Template)
 		}
+		env.ReportProvisionStage(ctx, env.ProvisionCopyDisk)
 		env.Logf(ctx, "info", "正在从本地模板 %s 克隆 macOS 虚拟机 %s（APFS CoW）...", cfg.Template, cfg.VMName)
 		if _, err := cmd(ctx, "clone", cfg.Template, cfg.VMName); err != nil {
 			return false, fmt.Errorf("克隆模板失败: %w", err)
 		}
 		return false, nil
 	}
+	// Tart performs recovery image acquisition and OS installation together.
+	env.ReportProvisionStage(ctx, env.ProvisionInstall)
 	env.Logf(ctx, "info", "正在使用 Apple 官方 IPSW（%s）创建 macOS 虚拟机 %s...", cfg.IPSWPath, cfg.VMName)
 	if _, err := cmd(ctx, "create", "--from-ipsw="+cfg.IPSWPath, "--disk-size="+strconv.Itoa(cfg.DiskGB), cfg.VMName); err != nil {
 		return false, fmt.Errorf("通过 IPSW 创建 macOS 虚拟机失败: %w", err)

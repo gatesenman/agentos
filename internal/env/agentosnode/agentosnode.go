@@ -148,6 +148,10 @@ func (e *Env) Exec(ctx context.Context, req env.ExecRequest) (env.ExecSession, e
 	if req.TTY {
 		params["tty"] = "1"
 	}
+	separateStderr := req.SeparateStderr && !req.TTY
+	if separateStderr {
+		params["separate_stderr"] = "1"
+	}
 	if req.Cols > 0 {
 		params["cols"] = strconv.Itoa(req.Cols)
 	}
@@ -158,7 +162,7 @@ func (e *Env) Exec(ctx context.Context, req env.ExecRequest) (env.ExecSession, e
 	if err != nil {
 		return nil, err
 	}
-	return newExecSession(c), nil
+	return newExecSession(c, separateStderr), nil
 }
 
 type execSession struct {
@@ -166,31 +170,50 @@ type execSession struct {
 	wmu    sync.Mutex
 	outR   *io.PipeReader
 	outW   *io.PipeWriter
+	errR   *io.PipeReader
+	errW   *io.PipeWriter
 	done   chan struct{}
 	code   int
 	err    error
 	closer sync.Once
 }
 
-func newExecSession(c *websocket.Conn) *execSession {
+func newExecSession(c *websocket.Conn, separateStderr bool) *execSession {
 	s := &execSession{c: c, done: make(chan struct{}), code: -1}
 	s.outR, s.outW = io.Pipe()
+	if separateStderr {
+		s.errR, s.errW = io.Pipe()
+	}
 	go s.read()
 	return s
 }
 
 func (s *execSession) read() {
 	defer close(s.done)
+	defer s.c.Close()
+	defer s.outW.Close()
+	if s.errW != nil {
+		defer s.errW.Close()
+		// Older nodes keep stdout and stderr merged and never acknowledge this flag.
+		s.c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	}
+	ready := s.errW == nil
 	for {
 		t, data, err := s.c.ReadMessage()
 		if err != nil {
-			if s.err == nil && s.code < 0 {
+			var networkErr interface{ Timeout() bool }
+			if !ready && errors.As(err, &networkErr) && networkErr.Timeout() {
+				s.err = errors.New("the node did not confirm separate stdio; update AgentOS on the node and retry")
+			} else if s.err == nil && s.code < 0 {
 				s.err = fmt.Errorf("exec stream closed: %w", err)
 			}
-			s.outW.Close()
 			return
 		}
 		if t == websocket.BinaryMessage {
+			if !ready {
+				s.err = errors.New("the node must be updated to support separate stdout and stderr")
+				return
+			}
 			if _, err := s.outW.Write(data); err != nil {
 				// reader gone: keep draining so exit is still observed
 				continue
@@ -201,15 +224,21 @@ func (s *execSession) read() {
 			Type    string `json:"type"`
 			Code    int    `json:"code"`
 			Message string `json:"message"`
+			Data    []byte `json:"data"`
 		}
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
 		switch m.Type {
+		case "stdio_ready":
+			ready = true
+			s.c.SetReadDeadline(time.Time{})
+		case "stderr":
+			if s.errW != nil {
+				_, _ = s.errW.Write(m.Data)
+			}
 		case "exit":
 			s.code, s.err = m.Code, nil
-			s.outW.Close()
-			s.c.Close()
 			return
 		case "error":
 			s.err = errors.New(m.Message)
@@ -236,17 +265,33 @@ func (w stdinWriter) Close() error { return w.s.send(websocket.TextMessage, []by
 
 func (s *execSession) Stdin() io.WriteCloser { return stdinWriter{s} }
 func (s *execSession) Stdout() io.Reader     { return s.outR }
-func (s *execSession) Stderr() io.Reader     { return eofReader{} }
+func (s *execSession) Stderr() io.Reader {
+	if s.errR != nil {
+		return s.errR
+	}
+	return eofReader{}
+}
 func (s *execSession) Resize(cols, rows int) error {
 	b, _ := json.Marshal(map[string]any{"type": "resize", "cols": cols, "rows": rows})
 	return s.send(websocket.TextMessage, b)
 }
+
+func (s *execSession) Stop() error {
+	return s.send(websocket.TextMessage, []byte(`{"type":"stop"}`))
+}
+
 func (s *execSession) Wait() (int, error) {
 	<-s.done
 	return s.code, s.err
 }
 func (s *execSession) Close() error {
-	s.closer.Do(func() { s.c.Close() })
+	s.closer.Do(func() {
+		s.c.Close()
+		s.outR.Close()
+		if s.errR != nil {
+			s.errR.Close()
+		}
+	})
 	return nil
 }
 

@@ -58,6 +58,6 @@ COPY plank-autostart.desktop /root/.config/autostart/plank.desktop
 COPY dock-terminal.dockitem /root/.config/plank/dock1/launchers/xfce4-terminal.dockitem
 COPY dock-browser.dockitem /root/.config/plank/dock1/launchers/firefox-esr.dockitem
 COPY entrypoint.sh /usr/local/bin/agentos-desktop
-RUN chmod +x /usr/local/bin/agentos-desktop
+RUN sed -i 's/\r$//' /usr/local/bin/agentos-desktop && chmod +x /usr/local/bin/agentos-desktop
 EXPOSE 5900
 ENTRYPOINT ["/usr/local/bin/agentos-desktop"]

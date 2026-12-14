@@ -53,11 +53,13 @@ type EnvOptions struct {
 // EnvView is the REST/event representation of an environment.
 type EnvView struct {
 	env.Record
-	Status       env.Status       `json:"status"`
-	Capabilities []env.Capability `json:"capabilities"`
-	ProviderInfo providerBrief    `json:"provider_info"`
-	SecretsSet   []string         `json:"secrets_set,omitempty"` // names of stored secret fields (values never returned)
-	Busy         string           `json:"busy,omitempty"`        // running operation: provisioning | installing | ...
+	Status         env.Status         `json:"status"`
+	Capabilities   []env.Capability   `json:"capabilities"`
+	ProviderInfo   providerBrief      `json:"provider_info"`
+	SecretsSet     []string           `json:"secrets_set,omitempty"` // names of stored secret fields (values never returned)
+	Busy           string             `json:"busy,omitempty"`        // running operation: provisioning | installing | ...
+	ProvisionStage env.ProvisionStage `json:"provision_stage,omitempty"`
+	RetryProvision bool               `json:"retry_provision,omitempty"`
 }
 
 type providerBrief struct {
@@ -97,18 +99,20 @@ type envManager struct {
 	opts    EnvOptions
 	enabled bool
 
-	mu      sync.Mutex
-	handles map[string]env.Env
-	status  map[string]env.Status
-	logs    map[string]*envLog
-	metrics map[string][]MetricSample
-	busy    map[string]string
-	stop    context.CancelFunc
+	mu              sync.Mutex
+	handles         map[string]env.Env
+	status          map[string]env.Status
+	logs            map[string]*envLog
+	metrics         map[string][]MetricSample
+	busy            map[string]string
+	provisionStages map[string]env.ProvisionStage
+	stop            context.CancelFunc
 }
 
 func newEnvManager(s *Server, dataDir string) *envManager {
 	m := &envManager{s: s, handles: map[string]env.Env{}, status: map[string]env.Status{},
-		logs: map[string]*envLog{}, metrics: map[string][]MetricSample{}, busy: map[string]string{}}
+		logs: map[string]*envLog{}, metrics: map[string][]MetricSample{}, busy: map[string]string{},
+		provisionStages: map[string]env.ProvisionStage{}}
 	m.es, _ = s.st.(store.EnvStore)
 	var err error
 	if m.seal, err = loadSealer(dataDir); err != nil {
@@ -407,7 +411,7 @@ func (m *envManager) caps(row store.EnvRow, p env.Provider) []env.Capability {
 	}
 	out := []env.Capability{}
 	for _, c := range []env.Capability{env.CapLifecycle, env.CapExec, env.CapFiles, env.CapDesktopVNC, env.CapDesktopScreen,
-		env.CapMetrics, env.CapAgents, env.CapInstallAgent} {
+		env.CapMetrics, env.CapAgents, env.CapInstallAgent, env.CapDiskSnapshots} {
 		if set[c] {
 			out = append(out, c)
 		}
@@ -431,6 +435,7 @@ func (m *envManager) view(ctx context.Context, row store.EnvRow) EnvView {
 		info := p.Info()
 		v.ProviderInfo = providerBrief{Type: info.Type, Name: info.Name, Group: info.Group, Kind: info.Kind}
 		v.Capabilities = m.caps(row, p)
+		v.RetryProvision = canRetryProvision(p, row)
 	} else {
 		v.ProviderInfo = providerBrief{Type: row.Provider, Name: row.Provider}
 		v.Capabilities = []env.Capability{}
@@ -440,12 +445,31 @@ func (m *envManager) view(ctx context.Context, row store.EnvRow) EnvView {
 	}
 	m.mu.Lock()
 	v.Busy = m.busy[row.ID]
+	v.ProvisionStage = m.provisionStages[row.ID]
 	m.mu.Unlock()
+	if v.Busy == "provisioning" {
+		// A retry has transitioned the record even if the last sampled status
+		// still describes the previous attempt.
+		v.Status = env.Status{State: env.StateCreating}
+		if v.ProvisionStage == "" {
+			v.ProvisionStage = env.ProvisionPrepare
+		}
+		v.RetryProvision = false
+	} else if row.State == env.StateError {
+		v.Status = env.Status{State: row.State, Message: row.Error}
+	} else if row.State != env.StateError {
+		v.ProvisionStage = ""
+	}
 	v.State = v.Status.State // top-level state mirrors live status; row.State is the persisted desired state
 	if v.Status.State == env.StateError && v.Error == "" {
 		v.Error = v.Status.Message
 	}
 	return v
+}
+
+func canRetryProvision(provider env.Provider, row store.EnvRow) bool {
+	resumer, ok := provider.(env.CreateResumer)
+	return ok && row.State == env.StateError && resumer.ResumeCreate(&row.Record)
 }
 
 func (m *envManager) publish(ctx context.Context, id, typ string) {
@@ -473,6 +497,9 @@ func (m *envManager) setBusy(id, op string) {
 		delete(m.busy, id)
 	} else {
 		m.busy[id] = op
+		if op == "provisioning" {
+			delete(m.provisionStages, id)
+		}
 	}
 	m.mu.Unlock()
 }
@@ -569,6 +596,7 @@ func (m *envManager) forget(id string) {
 	delete(m.logs, id)
 	delete(m.metrics, id)
 	delete(m.busy, id)
+	delete(m.provisionStages, id)
 	m.mu.Unlock()
 	if p := m.logFile(id); p != "" {
 		os.Remove(p)

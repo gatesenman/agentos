@@ -45,6 +45,7 @@ export class VncClient {
     this.closeInfo = null; this.everConnected = false; this.retries = 0; this.retryTimer = null; this.stopped = false;
     this.settings = Object.assign({ scale: 'fit', quality: 'mid', viewOnly: false, autoReconnect: true },
       JSON.parse(localStorage.getItem('agentos.vnc.settings') || '{}'));
+    if (opts.preview) this.settings = { scale: 'fit', quality: 'low', viewOnly: true, autoReconnect: false };
     this.onFullscreen = () => this.fsBtn && (this.fsBtn.textContent = document.fullscreenElement ? '退出全屏' : '全屏');
     document.addEventListener('fullscreenchange', this.onFullscreen);
     this.build();
@@ -130,13 +131,14 @@ export class VncClient {
     const rfb = new RFB(this.screen, ws, { shared: true, credentials: this.creds || undefined });
     this.rfb = rfb;
     rfb.background = '#000';
-    rfb.focusOnClick = true;
+    rfb.focusOnClick = !this.opts.preview;
     rfb.viewOnly = this.settings.viewOnly;
     this.applyView();
     rfb.addEventListener('connect', () => {
       this.everConnected = true; this.retries = 0; this.hideOverlay();
       this.setState('connected', '');
-      this.updateSize(); rfb.focus();
+      this.updateSize();
+      if (!this.opts.preview) rfb.focus();
     });
     rfb.addEventListener('disconnect', (e) => this.onDisconnect(rfb, e.detail.clean));
     rfb.addEventListener('credentialsrequired', async (e) => {
@@ -149,17 +151,20 @@ export class VncClient {
           return;
         }
       }
-      this.promptCredentials(rfb, types);
+      if (this.opts.preview) this.setState('auth');
+      else this.promptCredentials(rfb, types);
     });
     rfb.addEventListener('securityfailure', (e) => {
       this.creds = null;
       this.securityError = '认证失败' + (e.detail.reason ? '：' + e.detail.reason : '（密码错误？）');
     });
     rfb.addEventListener('serververification', (e) => {
+      if (this.opts.preview) { this.setState('auth'); return; }
       const fp = e.detail?.publickey ? Array.from(e.detail.publickey.slice(0, 16), b => b.toString(16).padStart(2, '0')).join(':') : '';
       if (confirm('确认信任该 VNC 服务器的公钥？\n' + fp)) rfb.approveServer(); else rfb.disconnect();
     });
     rfb.addEventListener('clipboard', (e) => {
+      if (this.opts.preview) return;
       this.clipArea.value = e.detail.text;
       this.infoMsg.textContent = '已收到远程剪贴板内容';
       this.opts.onClipboard?.(e.detail.text);

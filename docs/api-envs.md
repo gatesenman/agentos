@@ -41,11 +41,12 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
          POST /envs/{id}/stacks/{stack}/install after the env is running.
 - GET    /envs/{id}                   -> EnvView
          A running Docker app can report `status.extra.service_url` when its application port is published on the local Docker host's loopback address.
+         During a provisioning attempt, `provision_stage` reports the current step. For a failed attempt it can show the last step reached in this server process. The same fields appear in `env.updated` events. A failed creation that supports retry sets `retry_provision`.
 - PATCH  /envs/{id} {name?, labels?, config?} -> EnvView
          Provider-owned config fields and the allocated VM storage root are preserved. QEMU machine settings are fixed at creation, with ISO fields editable when media is needed. Existing Docker apps keep their container startup configuration.
 - DELETE /envs/{id}?purge=1           -> 204 (purge = also delete underlying VM disks or container/instance data; without purge, VM and container resources stay on disk)
 - POST   /envs/{id}/start | /stop | /test       -> EnvView
-         Starting a WSL/QEMU VM waiting for an ISO returns 202 and resumes provisioning.
+         Start returns 202 when it resumes provisioning (for example a WSL/QEMU VM waiting for an ISO or a failed Docker creation). The environment ID stays the same.
 - POST   /envs/{id}/install-agentos  -> EnvView (bootstraps agentos node inside; sets node_id when it connects)
 - POST   /envs/{id}/join              -> {token, server_url, commands:{windows, linux, macos}}  (agentos-remote only; one-time join token)
 - GET    /envs/{id}/metrics?since=RFC3339 -> {latest: Metrics, samples:[{t, ...Metrics}]}
@@ -61,6 +62,11 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
 - GET    /envs/{id}/desktop/credentials     -> ephemeral VNC password for providers that supply one (Tart)
 - GET    /envs/{id}/screenshot?w=800  -> image/png (0.1.5; providers implementing env.Screenshotter, e.g. hyperv — works while provisioning)
 - POST   /envs/{id}/open {"kind":"console"|"rdp"} -> 204 (0.1.5; opens a native viewer on the server host: vmconnect / mstsc)
+- GET    /envs/{id}/snapshots -> [{name, created_at}]
+- POST   /envs/{id}/snapshots {name} -> 204
+- POST   /envs/{id}/snapshots/{name}/restore -> 204
+- DELETE /envs/{id}/snapshots/{name} -> 204
+         Requires `disk.snapshots` and a powered-off VM. Supported for standalone BIOS/Generation 1 QCOW2 disks and the WSL/QEMU unattended Ubuntu preset. Names must be unique within the environment and no longer than 80 bytes. Encode names as URL path segments for restore and delete. Snapshots are stored inside the managed system disk and do not protect against disk loss.
 
 ## Virtualization settings
 - GET /settings/docker-engine[?refresh=1] -> {available, reason}. Checks the configured Docker engine with the same probe as container presets.

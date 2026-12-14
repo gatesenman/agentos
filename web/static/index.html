@@ -14,7 +14,7 @@
     // ?mica=1 opts into translucent (acrylic) surfaces; default is fully opaque.
     if (/[?&]mica=1\b/.test(location.search)) d.classList.add('mica'); })();
 </script>
-<style>html{background:#f3f3f3;color-scheme:light}html[data-theme=dark]{background:#202020;color-scheme:dark}</style>
+<style>html{background:var(--mica,#edf0f7);color-scheme:light}html[data-theme=dark]{background:var(--mica,#10141f);color-scheme:dark}</style>
 <link rel="stylesheet" href="css/app.css">
 <link rel="modulepreload" href="js/util.js">
 <link rel="modulepreload" href="js/api.js">

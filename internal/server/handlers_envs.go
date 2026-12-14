@@ -145,10 +145,16 @@ func (s *Server) routesEnvs(mux *http.ServeMux, authed func(http.HandlerFunc) ht
 	mux.Handle("GET /api/v1/envs/{id}/files/content", withEnv(s.handleEnvGetFile))
 	mux.Handle("PUT /api/v1/envs/{id}/files/content", withEnv(s.handleEnvPutFile))
 	mux.Handle("GET /api/v1/envs/{id}/exec", withEnv(s.handleEnvExec))
+	mux.Handle("GET /api/v1/envs/{id}/acp", withEnv(s.handleEnvACP))
+	mux.Handle("GET /api/v1/envs/{id}/acp/terminal", withEnv(s.handleEnvACPTerminal))
 	mux.Handle("GET /api/v1/envs/{id}/desktop", withEnv(s.handleEnvDesktop))
 	mux.Handle("GET /api/v1/envs/{id}/desktop/credentials", withEnv(s.handleEnvVNCCredentials))
 	mux.Handle("GET /api/v1/envs/{id}/screenshot", withEnv(s.handleEnvScreenshot))
 	mux.Handle("POST /api/v1/envs/{id}/open", withEnv(s.handleEnvOpenNative))
+	mux.Handle("GET /api/v1/envs/{id}/snapshots", withEnv(s.handleEnvDiskSnapshots))
+	mux.Handle("POST /api/v1/envs/{id}/snapshots", withEnv(s.handleEnvDiskSnapshots))
+	mux.Handle("POST /api/v1/envs/{id}/snapshots/{snapshot}/restore", withEnv(s.handleEnvDiskSnapshots))
+	mux.Handle("DELETE /api/v1/envs/{id}/snapshots/{snapshot}", withEnv(s.handleEnvDiskSnapshots))
 
 	// ---- downloads (unauthenticated: used by install one-liners) ----
 	mux.HandleFunc("GET /download/{file}", s.handleDownload)
@@ -538,7 +544,7 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request, row sto
 		err = h.Delete(dctx)
 	}
 	if err != nil && !errors.Is(err, env.ErrUnsupported) {
-		if purge || row.State != env.StateError || row.Provider == agentoslocal.Type || row.Provider == android.AVDType {
+		if purge || row.State != env.StateError || row.Provider == agentoslocal.Type || row.Provider == android.AVDType || row.Provider == "docker" {
 			m.log(row.ID, "error", "删除失败 / delete failed: "+err.Error())
 			envErr(w, err)
 			return
@@ -599,7 +605,7 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 	}
 	row = current
 	if start {
-		retryCreate := row.State == env.StateError && (row.Provider == android.AVDType || row.Provider == macosvm.Type)
+		provider, _ := env.Get(row.Provider)
 		var pending struct {
 			Backend       string `json:"backend"`
 			VMID          string `json:"vm_id"`
@@ -608,10 +614,9 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 			DiskImagePath string `json:"disk_image_path"`
 			Phase         string `json:"phase"`
 		}
-		if retryCreate || (row.Provider == hyperv.Type && json.Unmarshal(row.Config, &pending) == nil &&
+		if canRetryProvision(provider, row) || (row.Provider == hyperv.Type && json.Unmarshal(row.Config, &pending) == nil &&
 			((pending.NeedsISO && (pending.Backend == hyperv.BackendQEMUWSL || pending.VMID == "")) ||
 				((pending.DiskImage != "" || pending.DiskImagePath != "") && pending.Phase != hyperv.PhaseReady))) {
-			provider, _ := env.Get(row.Provider)
 			rec, err := m.full(row)
 			if err != nil {
 				envErr(w, err)
@@ -1024,6 +1029,7 @@ type execCtl struct {
 	Rows    int    `json:"rows,omitempty"`
 	Code    *int   `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	Data    []byte `json:"data,omitempty"`
 }
 
 func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store.EnvRow) {
@@ -1063,7 +1069,10 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		return
 	}
 	defer ws.Close()
+	streamEnvExec(ctx, cancel, ws, sess, false, false)
+}
 
+func streamEnvExec(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn, sess env.ExecSession, separateStderr, terminal bool) {
 	var wmu sync.Mutex
 	write := func(t int, b []byte) error {
 		wmu.Lock()
@@ -1072,7 +1081,7 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		return ws.WriteMessage(t, b)
 	}
 	var outWG sync.WaitGroup
-	pump := func(rd io.Reader) {
+	pump := func(rd io.Reader, diagnostic bool) {
 		defer outWG.Done()
 		if rd == nil {
 			return
@@ -1081,8 +1090,14 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		for {
 			n, err := rd.Read(buf)
 			if n > 0 {
-				if write(websocket.BinaryMessage, append([]byte(nil), buf[:n]...)) != nil {
+				kind, data := websocket.BinaryMessage, buf[:n]
+				if diagnostic {
+					kind = websocket.TextMessage
+					data, _ = json.Marshal(execCtl{Type: "stderr", Data: data})
+				}
+				if write(kind, data) != nil {
 					cancel()
+					sess.Close()
 					return
 				}
 			}
@@ -1092,8 +1107,8 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		}
 	}
 	outWG.Add(2)
-	go pump(sess.Stdout())
-	go pump(sess.Stderr())
+	go pump(sess.Stdout(), false)
+	go pump(sess.Stderr(), separateStderr)
 
 	go func() { // client -> process
 		stdin := sess.Stdin()
@@ -1128,6 +1143,15 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 				if stdin != nil {
 					stdin.Close()
 					stdin = nil
+				}
+			case "stop":
+				if terminal {
+					if proc, ok := sess.(interface{ Stop() error }); ok && proc.Stop() == nil {
+						continue
+					}
+					cancel()
+					sess.Close()
+					return
 				}
 			}
 		}
@@ -1301,6 +1325,17 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 		rec := row.Record
 		rec.Config = full
 		pctx := env.WithLogger(ctx, func(level, text string) { m.log(id, level, text) })
+		pctx = env.WithProvisionReporter(pctx, func(stage env.ProvisionStage) {
+			m.mu.Lock()
+			changed := m.busy[id] == "provisioning" && m.provisionStages[id] != stage
+			if changed {
+				m.provisionStages[id] = stage
+			}
+			m.mu.Unlock()
+			if changed {
+				m.publish(ctx, id, EventEnvUpdated)
+			}
+		})
 		if rec.Provider == hyperv.Type {
 			pctx = hyperv.WithQEMUPortLookup(pctx, func(ctx context.Context) (map[int]bool, error) {
 				return m.qemuReservedPorts(ctx, id)
@@ -1347,6 +1382,11 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 		}
 		row.UpdatedAt = time.Now().UTC()
 		m.es.UpdateEnv(finishCtx, row)
+		if cerr == nil {
+			m.mu.Lock()
+			delete(m.provisionStages, id)
+			m.mu.Unlock()
+		}
 		m.setBusy(id, "")
 		m.dropHandle(id)
 		m.refreshAndPublish(id)

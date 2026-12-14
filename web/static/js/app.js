@@ -24,6 +24,7 @@ const routes = [
   ['/agents/:id', () => import('./pages/agents.js'), { nav: 'agents' }],
   ['/agents/:id/:tab', () => import('./pages/agents.js'), { nav: 'agents' }],
   ['/templates', () => import('./pages/templates.js'), { nav: 'templates' }],
+  ['/acp', () => import('./pages/acp.js'), { nav: 'acp' }],
   ['/settings', () => import('./pages/settings.js'), { nav: 'settings' }],
   ['/nodes/:id/desktop', () => import('./pages/desktop.js'), { nav: 'envs' }],
   ['/desktop', () => import('./pages/desktop.js'), { nav: 'envs' }],
@@ -78,6 +79,7 @@ function globalSearch() {
       { ic: 'env', text: t('nav.envs'), sub: t('gs.page'), run: () => { location.hash = '#/envs'; } },
       { ic: 'bot', text: t('nav.agents'), sub: t('gs.page'), run: () => { location.hash = '#/agents'; } },
       { ic: 'template', text: t('nav.templates'), sub: t('gs.page'), run: () => { location.hash = '#/templates'; } },
+      { ic: 'plug', text: t('acp.title'), sub: t('gs.page'), run: () => { location.hash = '#/acp'; } },
       { ic: 'settings', text: t('nav.settings'), sub: t('gs.page'), run: () => { location.hash = '#/settings'; } },
       { ic: 'plus', text: t('envs.new'), sub: t('gs.action'), run: () => { location.hash = '#/envs?new=1'; } },
       { ic: 'plus', text: t('agents.new'), sub: t('gs.action'), run: () => { location.hash = '#/agents/new'; } },
@@ -133,6 +135,7 @@ function rail() {
     pill,
     link('#/envs', 'envs', 'env', t('nav.envs')),
     link('#/agents', 'agents', 'bot', t('nav.agents')),
+    link('#/acp', 'acp', 'plug', t('acp.title')),
     link('#/templates', 'templates', 'template', t('nav.templates')),
     h('span', { class: 'sp' }),
     link('#/settings', 'settings', 'settings', t('nav.settings')),
@@ -286,4 +289,3 @@ async function isDesktopShell() {
   try { version = (await api('GET', '/version')).version; } catch {}
   render();
 })();
-

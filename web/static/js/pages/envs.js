@@ -1,18 +1,20 @@
 // 环境 (home) page (owned by M6): grouped environment list + detail pane with
 // tabs 概览/智能体/终端/文件/桌面/日志/性能. Routes: #/envs[/:id[/:tab]].
-import { vmProgressCard, vmAccessCard, vmPreview, vmInstalling, openNative, usesQEMU } from '../components/vm-panel.js';
+import { vmProgressCard, vmAccessCard, vmPreview, openNative, usesQEMU } from '../components/vm-panel.js';
 import { h, icon, toast, confirmDialog, promptDialog, dialog, fmtTime, ago, fmtPct, fmtBytes } from '../util.js';
 import { api, MOCK } from '../api.js';
 import { t, getLang } from '../i18n.js';
 import { store, subscribe, load, notify, envById, agentsForEnv, hasCap, providers, hostOf, startLiveMetrics, presets as loadPresets } from '../store.js';
 import { envStatePill, miniBars, gauges, envHost, capItem } from '../components/env-common.js';
 import { page, cmd, masterDetail, tabs, envState, agentState, placeholder, dataGrid, setKeys, contextMenu, schemaForm } from '../components/ui.js';
-import { GROUP_ORDER, groupLabel, envGroup, envIcon, capChip, CAP_KEYS } from '../components/env-common.js';
+import { GROUP_ORDER, groupLabel, envGroup, envIcon, capChip, CAP_KEYS, canOpenDesktop, hasDesktopStream, hasNativeConsole, isProvisioning } from '../components/env-common.js';
 import { openEnvWizard, showJoinDialog } from '../components/env-wizard.js';
 import { openAgentDialog } from '../components/agent-dialog.js';
 import { logo } from '../components/logos.js';
+import { openDesktopPreview } from '../components/desktop-preview.js';
+import { openDiskSnapshots } from '../components/disk-snapshots.js';
 
-const TABS = ['overview', 'agents', 'terminal', 'files', 'desktop', 'logs', 'perf'];
+const TABS = ['overview', 'desktop', 'terminal', 'files', 'agents', 'logs', 'perf'];
 const TAB_ICON = { overview: 'info', agents: 'bot', terminal: 'terminal', files: 'folder', desktop: 'screen', logs: 'list', perf: 'pulse' };
 const enc = encodeURIComponent;
 const isBuiltin = (e) => e?.labels?.builtin === 'true' || e?.labels?.builtin === true;
@@ -31,14 +33,20 @@ function isoActions(e) {
 
 function desktopMode(e) {
   if (needsVMISO(e) && e.busy !== 'provisioning') return 'needs-iso';
-  if (e.state === 'running' && e.busy !== 'provisioning') return 'console';
-  if (vmInstalling(e)) return 'installing';
-  return 'offline';
+  if (isProvisioning(e)) return 'installing';
+  if (e.state === 'running') return hasDesktopStream(e) ? 'console' : 'native';
+  return e.state === 'error' ? 'failed' : 'offline';
 }
+
+function desktopViewKey(e) {
+  const mode = desktopMode(e);
+  return mode === 'installing' ? mode + ':' + (e.config?.phase || '') + ':' + (e.provision_stage || '') : mode;
+}
+const canPreviewDesktop = (e) => !MOCK && desktopMode(e) === 'console' && !e.busy && !tabState(e, 'desktop').disabled;
 
 function tabState(e, id) {
   const need = { agents: () => hasCap(e, 'agents') && e.node_id, terminal: () => hasCap(e, 'exec'), files: () => hasCap(e, 'files'),
-    desktop: () => hasCap(e, 'desktop.vnc') || hasCap(e, 'desktop.screen'), perf: () => hasCap(e, 'metrics') };
+    desktop: () => hasDesktopStream(e) || hasNativeConsole(e), perf: () => hasCap(e, 'metrics') };
   const ok = need[id] ? !!need[id]() : true;
   return { disabled: !ok, tip: ok ? '' : (id === 'agents' && hasCap(e, 'install-agentos') ? t('envs.tipInstall') : t('envs.tipNoCap', { cap: t('tab.' + id) })) };
 }
@@ -141,6 +149,7 @@ export default {
   get title() { return t('nav.envs'); },
   async render(el, params) {
     let curId = params.id ? decodeURIComponent(params.id) : null, curTab = TABS.includes(params.tab) ? params.tab : 'overview';
+    let closePreview;
     let q = '';
     const search = h('input', { type: 'search', placeholder: t('envs.search'), 'aria-label': t('envs.search'), oninput: () => { q = search.value.toLowerCase(); fill(); } });
     const cStart = cmd({ icon: 'play', text: t('cmd.start'), id: 'start', onClick: () => sel().forEach(envActions.start) });
@@ -183,8 +192,7 @@ export default {
     function afterCreate(e) {
       e = envById(e.id) || e;
       curId = e.id;
-      const ready = e.state === 'running' && !e.busy;
-      curTab = ready && (hasCap(e, 'desktop.vnc') || hasCap(e, 'desktop.screen')) ? 'desktop' : 'overview';
+      curTab = canOpenDesktop(e) ? 'desktop' : 'overview';
       nav(); fill(); showDetail();
     }
     async function quickCreate(p) {
@@ -213,6 +221,16 @@ export default {
     }
     function crumbs() { const e = envById(curId); pg.setCrumbs(e ? [{ text: e.name }, curTab !== 'overview' ? { text: t('tab.' + curTab) } : null] : []); }
     function nav() { crumbs(); const hsh = `#/envs/${enc(curId)}` + (curTab !== 'overview' ? '/' + curTab : ''); if (location.hash !== hsh) history.replaceState(null, '', hsh); }
+    function openDesktop(id) {
+      curId = id;
+      curTab = 'desktop';
+      grid.select(id, { silent: true });
+      nav(); showDetail(); syncCmds();
+    }
+    function previewDesktop(e) {
+      closePreview?.();
+      closePreview = openDesktopPreview(e, () => openDesktop(e.id));
+    }
     function fill(hint) {
       const rows = store.envs.filter((e) => !q || (e.name + ' ' + (e.provider_info?.name || '') + ' ' + e.provider + ' ' + (e.status?.address || '')).toLowerCase().includes(q));
       if (hint === 'metrics' && store.ready && rows.length) {
@@ -237,12 +255,14 @@ export default {
         { text: t('cmd.delete'), icon: 'trash', danger: true, key: 'Del', disabled: !list.some((x) => !isBuiltin(x) && !x.legacy), onClick: () => envActions.remove(list) },
       ] : [
         { text: t('envs.open'), icon: 'right', onClick: () => { curId = e.id; nav(); showDetail(); } },
+        canPreviewDesktop(e) ? { text: t('preview.title'), icon: 'eye', onClick: () => previewDesktop(e) } : null,
         { text: t('tab.terminal'), icon: 'terminal', disabled: !hasCap(e, 'exec'), onClick: () => { curId = e.id; curTab = 'terminal'; nav(); showDetail(); } },
         { text: t('tab.files'), icon: 'folder', disabled: !hasCap(e, 'files'), onClick: () => { curId = e.id; curTab = 'files'; nav(); showDetail(); } }, '-',
         { text: t('cmd.start'), icon: 'play', disabled: !canLifecycle(e) || e.state === 'running' || !!e.busy, onClick: () => envActions.start(e) },
         { text: t('cmd.stop'), icon: 'stop', disabled: !canLifecycle(e) || e.state !== 'running' || !!e.busy, onClick: () => envActions.stop(e) },
         { text: t('envs.test'), icon: 'plug', disabled: e.legacy, onClick: () => envActions.test(e) },
         hasCap(e, 'install-agentos') ? { text: t('envs.install'), icon: 'install', onClick: () => envActions.install(e) } : null,
+        hasCap(e, 'disk.snapshots') ? { text: t('snapshots.title'), icon: 'disk', onClick: () => openDiskSnapshots(e) } : null,
         e.provider === 'agentos-remote' && !e.legacy ? { text: t('join.title'), icon: 'link', onClick: () => showJoinDialog(e) } : null,
         e.node_id ? { text: t('agents.new'), icon: 'bot', onClick: () => openAgentDialog({ envId: e.id }) } : null, '-',
         { text: t('common.rename'), icon: 'edit', disabled: e.legacy || !!e.busy, onClick: () => envActions.rename(e) },
@@ -253,20 +273,42 @@ export default {
 
     // ---------- detail pane ----------
     let shown = { id: null, tab: null }, tabCleanup = null, tabBody = null, headEl = null, tabsCtl = null;
+    let switchSig = '';
+    const switcher = h('select', { class: 'workspace-select', 'aria-label': t('envs.switchDesktop'),
+      title: t('envs.switchDesktop'), onchange: () => openDesktop(switcher.value) });
+    const switchBar = h('div', { class: 'workspace-switch', hidden: true }, icon('screen'), switcher);
+    function syncDesktopSwitch() {
+      if (curTab !== 'desktop') { switchBar.hidden = true; return; }
+      const options = store.envs.filter((row) => !tabState(row, 'desktop').disabled)
+        .map((row) => [row.id, row.name + ' · ' + (row.busy ? t('busy.' + row.busy) : t('envstate.' + row.state))]);
+      switchBar.hidden = options.length < 2;
+      const sig = JSON.stringify(options);
+      if (sig !== switchSig) {
+        switchSig = sig;
+        switcher.replaceChildren(...options.map(([value, name]) => h('option', { value }, name)));
+      }
+      switcher.value = curId;
+    }
     function showDetail(force) {
       const e = envById(curId);
-      if (!e) { teardown(); shown = { id: null, tab: null }; crumbs(); detail.replaceChildren(store.ready ? placeholder('envs', t('envs.none'), t('envs.noneHint')) : envDetailSkeleton()); return; }
+      if (!e) {
+        closePreview?.(); closePreview = null;
+        teardown(); shown = { id: null, tab: null }; headEl = tabsCtl = tabBody = null;
+        crumbs(); md.el.classList.remove('focus');
+        detail.replaceChildren(store.ready ? placeholder('envs', t('envs.none'), t('envs.noneHint')) : envDetailSkeleton());
+        return;
+      }
       if (tabState(e, curTab).disabled) curTab = 'overview';
-      const mode = curTab === 'desktop' ? desktopMode(e) : null;
+      const mode = curTab === 'desktop' ? desktopViewKey(e) : null;
       if (!force && shown.id === e.id && shown.tab === curTab && shown.mode === mode) { refreshHead(e); return; }
-      const sameEnv = shown.id === e.id;
+      closePreview?.(); closePreview = null;
       shown = { id: e.id, tab: curTab, mode };
       teardown();
       const body = h('div', { class: 'tab-body' + (curTab === 'desktop' ? ' fill console-tab' : ['terminal', 'files', 'logs'].includes(curTab) ? ' fill' : '') });
-      if (!sameEnv || !headEl) {
+      if (!headEl) {
         headEl = h('div', { class: 'detail-h' });
         tabsCtl = tabs(TABS.map((id) => ({ id, text: t('tab.' + id), icon: TAB_ICON[id], ...tabState(e, id) })), curTab, (id) => { curTab = id; nav(); showDetail(); });
-        detail.replaceChildren(headEl, tabsCtl.el, body);
+        detail.replaceChildren(headEl, h('div', { class: 'workspace-tabs' }, tabsCtl.el, switchBar), body);
       } else {
         tabsCtl.set(curTab);
         tabBody.replaceWith(body);
@@ -282,9 +324,10 @@ export default {
       const go = (tab) => { curTab = tab; nav(); showDetail(); };
       if (canLifecycle(e)) acts.push(e.state === 'running'
         ? h('button', { class: 'btn', 'data-act': 'stop', disabled: !!e.busy, onclick: () => envActions.stop(e) }, icon('stop'), t('cmd.stop'))
-        : h('button', { class: 'btn accent', 'data-act': 'start', disabled: e.state === 'creating' || !!e.busy, onclick: () => envActions.start(e) }, icon('play'), t('cmd.start')));
-      const deskOk = !tabState(e, 'desktop').disabled && e.state === 'running';
+        : h('button', { class: 'btn accent', 'data-act': 'start', disabled: e.state === 'creating' || !!e.busy, onclick: () => envActions.start(e) }, icon('play'), t(e.retry_provision ? 'vm.retryProvision' : 'cmd.start')));
+      const deskOk = canOpenDesktop(e);
       acts.push(h('button', { class: 'btn' + (deskOk && !canLifecycle(e) ? ' accent' : ''), 'data-act': 'open-desktop', disabled: !deskOk, title: t('envs.openDesktop'), onclick: () => go('desktop') }, icon('screen'), t('envs.openDesktop')));
+      if (curTab !== 'desktop' && canPreviewDesktop(e)) acts.push(h('button', { class: 'btn icon-only', 'data-act': 'preview-desktop', title: t('preview.title'), 'aria-label': t('preview.title'), onclick: () => previewDesktop(e) }, icon('eye')));
       acts.push(h('button', { class: 'btn', 'data-act': 'open-terminal', disabled: tabState(e, 'terminal').disabled || e.state !== 'running', onclick: () => go('terminal') }, icon('terminal'), t('tab.terminal')));
       const toolsOk = hasCap(e, 'exec') && e.state === 'running' && !e.legacy;
       acts.push(h('button', { class: 'btn', 'data-act': 'install-tools', disabled: !toolsOk, title: t('envs.installTools'), onclick: () => { location.hash = '#/templates?env=' + enc(e.id); } }, icon('install'), t('envs.installTools')));
@@ -297,6 +340,7 @@ export default {
         h('div', { class: 'acts' }, acts));
       // keep tab enablement in sync with capabilities
       tabsCtl?.el.querySelectorAll('.tab').forEach((b) => { const st = tabState(e, b.dataset.tab); b.disabled = st.disabled; b.title = st.tip; });
+      syncDesktopSwitch();
       crumbs();
     }
     async function renderTab(e, tab, box) {
@@ -318,10 +362,10 @@ export default {
       fill(hint); if (hint !== 'metrics') drawQuick();
       const e = envById(curId);
       if (!e) { showDetail(); return; }
-      if (shown.id !== e.id || (curTab === 'desktop' && shown.mode !== desktopMode(e))) { showDetail(); return; }
+      if (shown.id !== e.id || (curTab === 'desktop' && shown.mode !== desktopViewKey(e))) { showDetail(); return; }
       if (hint === 'metrics') {
         // Overview gauges + agent mini stats: refresh those panes without tearing down desktop/terminal.
-        if (curTab === 'overview' || curTab === 'agents') { teardown(); tabBody.replaceChildren(); renderTab(e, curTab, tabBody); }
+        if ((curTab === 'overview' && !isProvisioning(e)) || curTab === 'agents') { teardown(); tabBody.replaceChildren(); renderTab(e, curTab, tabBody); }
         else refreshHead(e);
         return;
       }
@@ -334,7 +378,7 @@ export default {
     if (store.ready) {} else load().catch(() => {});
     if (params.query?.get('new') === '1') newEnv();
     this._update = (p) => { const id = p.id ? decodeURIComponent(p.id) : curId; const tb = TABS.includes(p.tab) ? p.tab : 'overview'; if (id !== curId || tb !== curTab) { curId = id; curTab = tb; fill(); showDetail(); } };
-    return () => { unsub(); unkeys(); unlive(); teardown(); md.el.classList.remove('focus'); this._update = null; };
+    return () => { closePreview?.(); unsub(); unkeys(); unlive(); teardown(); md.el.classList.remove('focus'); this._update = null; };
   },
   update(p) { if (this._update) this._update(p); else throw new Error('stale'); },
 };
@@ -364,7 +408,8 @@ function stacksCard(e) {
     if (body.isConnected) draw(stackCache.get(e.id));
   }
   draw(stackCache.get(e.id));
-  return h('div', { class: 'card' }, h('div', { class: 'card-h' }, h('h3', {}, t('envs.stacksTitle'))), body);
+  return h('div', { class: 'card' }, h('div', { class: 'card-h' }, h('h3', {}, t('envs.stacksTitle')),
+    e.state === 'running' ? h('a', { class: 'btn sm', href: '#/acp?env=' + enc(e.id) }, icon('plug'), t('acp.openForEnv')) : null), body);
 }
 
 // ---------- tab renderers: (box, env) -> cleanup | {destroy} ----------
@@ -377,16 +422,14 @@ const TAB_RENDER = {
     const n = (e.node_id && store.nodes.find((x) => x.id === e.node_id)) || e.node;
     const hst = hostOf(e);
     const run = ags.filter((a) => a.status?.state === 'running').length, bad = ags.filter((a) => ['failed', 'backoff'].includes(a.status?.state)).length;
-    const buildingDesk = e.provider === 'docker' && (e.state === 'creating' || e.busy === 'provisioning') && (e.config?.desktop === true || e.config?.desktop === 'true');
     const hypervISO = needsVMISO(e) && e.busy !== 'provisioning';
     const hv = e.provider === 'hyperv' && !hypervISO;
-    const progress = hv && vmInstalling(e) ? vmProgressCard(e) : null;
+    const progress = !hypervISO && isProvisioning(e) ? vmProgressCard(e) : null;
     const serviceURL = e.provider === 'docker' && e.status?.extra?.service_url;
     const localBrowser = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     box.append(...[
       progress,
       hv && (e.config?.guest_user || e.config?.vm_name) ? vmAccessCard(e) : null,
-      buildingDesk ? h('div', { class: 'alert info', 'data-banner': 'desktop-build' }, h('span', { class: 'spinner sm' }), h('div', { class: 'grow' }, t('envs.buildDesktop')), h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,
       e.state === 'running' && /^https?:\/\/127\.0\.0\.1:\d+$/.test(serviceURL) ? h('div', { class: 'alert info' },
         icon('link'), h('div', { class: 'grow' }, h('b', {}, t('envs.localApp')), h('div', { class: 'small selectable' }, serviceURL)),
         localBrowser ? h('a', { class: 'btn accent sm', href: serviceURL, target: '_blank', rel: 'noopener noreferrer',
@@ -395,7 +438,7 @@ const TAB_RENDER = {
         isoActions(e),
         h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))) : null,
       e.state === 'error' || e.status?.message ? h('div', { class: 'alert ' + (e.state === 'error' ? 'err' : 'info') }, icon(e.state === 'error' ? 'alert' : 'info'), h('div', { class: 'grow selectable' }, e.status?.message || e.error || t('envstate.error'))) : null,
-      hasCap(e, 'install-agentos') && !e.node_id && !vmInstalling(e) && e.provider !== 'hyperv' ? h('div', { class: 'alert info' }, icon('install'), h('div', { class: 'grow' }, h('b', {}, t('envs.installTitle')), h('div', { class: 'small' }, t('envs.installHint'))),
+      hasCap(e, 'install-agentos') && !e.node_id && !isProvisioning(e) && e.provider !== 'hyperv' ? h('div', { class: 'alert info' }, icon('install'), h('div', { class: 'grow' }, h('b', {}, t('envs.installTitle')), h('div', { class: 'small' }, t('envs.installHint'))),
         h('button', { class: 'btn accent sm', 'data-act': 'install', onclick: () => envActions.install(e) }, t('envs.install'))) : null,
       e.state === 'running' && (hst || hasCap(e, 'metrics')) ? h('div', { class: 'card', 'data-card': 'resources' }, h('div', { class: 'card-h' }, h('h3', {}, icon('pulse'), t('envs.resources')), h('a', { href: `#/envs/${enc(e.id)}/perf` }, t('envs.details'))), gauges(hst)) : null,
       h('div', { class: 'cols' },
@@ -458,10 +501,21 @@ const TAB_RENDER = {
       box.replaceChildren(placeholder('desktop', t(title), e.config?.notes || '', isoActions(e))); return;
     }
     if (mode === 'installing') {
-      const pv = vmPreview(e, { width: 1280, every: 3000, cls: 'big' });
-      const native = usesQEMU(e) ? null : h('button', { class: 'btn sm', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole'));
-      box.replaceChildren(h('div', { class: 'vm-desk-wait' }, h('div', { class: 'alert info' }, h('span', { class: 'spinner sm' }), h('div', { class: 'grow' }, t('vm.deskInstalling')), native), pv));
-      return () => pv.destroy();
+      const card = vmProgressCard(e, { desktop: true });
+      box.replaceChildren(h('div', { class: 'vm-desk-wait' }, card));
+      return card;
+    }
+    if (mode === 'native') {
+      const preview = vmPreview(e, { width: 1024 });
+      box.replaceChildren(h('div', { class: 'vm-desk-wait' },
+        h('div', { class: 'alert info' }, icon('screen'), h('div', { class: 'grow' }, t('vm.nativeHint')),
+          h('button', { class: 'btn sm accent', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole'))),
+        preview));
+      return preview;
+    }
+    if (mode === 'failed') {
+      box.replaceChildren(placeholder('desktop', t('envstate.error'), e.error || e.status?.message,
+        h('a', { class: 'btn', href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs')))); return;
     }
     if (mode === 'offline') { box.replaceChildren(placeholder('desktop', t('desk.offline'), t('desk.offlineHint'))); return; }
     const { mountConsole } = await import('../components/console.js');

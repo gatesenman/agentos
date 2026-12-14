@@ -173,6 +173,7 @@ func (provider) createQEMUWSL(ctx context.Context, rec *env.Record, c *Config, s
 	}
 
 	// 1. ISO (reuse Hyper-V resolver)
+	env.ReportProvisionStage(ctx, env.ProvisionPrepareImage)
 	c.Phase = PhaseDownload
 	save(map[string]any{"phase": PhaseDownload, "qemu_runtime": runtimeDir})
 	isoPath, needsISO, note, err := resolveISO(ctx, c)
@@ -211,6 +212,7 @@ func (provider) createQEMUWSL(ctx context.Context, rec *env.Record, c *Config, s
 	}
 
 	// 3. disk + launch script
+	env.ReportProvisionStage(ctx, env.ProvisionCreate)
 	c.Phase = PhaseCreate
 	save(map[string]any{"phase": PhaseCreate, "iso_path": c.ISOPath})
 	diskHost := filepath.Join(dir, "disk.qcow2")
@@ -311,6 +313,7 @@ func createQEMUFromDisk(ctx context.Context, id, dir string, c *Config, save fun
 	} else if err != nil {
 		return err
 	}
+	env.ReportProvisionStage(ctx, env.ProvisionCreate)
 	if err := reserveQEMUPorts(ctx, c, save); err != nil {
 		return err
 	}
@@ -319,6 +322,7 @@ func createQEMUFromDisk(ctx context.Context, id, dir string, c *Config, save fun
 		c.SSHHostPort, c.QEMUVNCPort-5900, c.GuestOS == GuestWindows11, nil); err != nil {
 		return err
 	}
+	env.ReportProvisionStage(ctx, env.ProvisionBoot)
 	if err := qemuLaunch(ctx, distro, wslDir, runtimeDir); err != nil {
 		return err
 	}
@@ -388,6 +392,9 @@ func reserveQEMUPorts(ctx context.Context, c *Config, save func(map[string]any))
 }
 
 func waitForQEMUGuest(ctx context.Context, c Config, id string, save func(map[string]any)) error {
+	if c.Phase != PhaseConfigure {
+		env.ReportProvisionStage(ctx, env.ProvisionInstall)
+	}
 	started := time.Now()
 	distro := defaultDistro(c)
 	runtimeDir := qemuRuntimeDir(id)
@@ -400,6 +407,7 @@ func waitForQEMUGuest(ctx context.Context, c Config, id string, save func(map[st
 		return writeQEMURunScript(runSh, winToWSL(dir), runtimeDir, "", "", c, sshPort, vncPort-5900, c.GuestOS == GuestWindows11, nil)
 	}
 	startDisk := func() error {
+		env.ReportProvisionStage(ctx, env.ProvisionConfigure)
 		if err := writeDiskBoot(); err != nil {
 			return fmt.Errorf("hyperv/qemu: 写入系统盘启动配置失败: %w", err)
 		}
@@ -801,6 +809,7 @@ func (e *hypervEnv) qemuStatus(ctx context.Context) (env.Status, error) {
 			st = env.StateCreating // keep UI busy while autoinstall runs
 		} else if phase == PhaseConfigure {
 			msg = "Ubuntu 系统盘运行中，等待 SSH / Ubuntu disk boot running, SSH pending"
+			st = env.StateCreating
 		}
 	}
 	if e.cfg.Notes != "" && (phase == PhaseInstall || e.cfg.NeedsISO) {

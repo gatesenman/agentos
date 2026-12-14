@@ -16,7 +16,7 @@ const THEMES = {
 };
 
 // mountTerminal(container, envId, {cmd, cwd}) -> {destroy(), focus(), term}
-export function mountTerminal(container, envId, { cmd, cwd } = {}) {
+export function mountTerminal(container, envId, { cmd, cwd, open, onDisconnect } = {}) {
   loadCSS();
   let fontSize = +(localStorage.getItem('agentos.term.font') || 13);
   const term = new Terminal({
@@ -33,7 +33,7 @@ export function mountTerminal(container, envId, { cmd, cwd } = {}) {
     h('button', { class: 'btn sm subtle icon-only', title: 'A-', 'aria-label': 'A-', onclick: () => zoom(-1) }, 'A-'),
     h('button', { class: 'btn sm subtle icon-only', title: 'A+', 'aria-label': 'A+', onclick: () => zoom(1) }, 'A+'),
     h('button', { class: 'btn sm subtle', onclick: () => { term.clear(); term.focus(); } }, icon('x'), t('logs.clear')),
-    h('button', { class: 'btn sm', 'data-act': 'reconnect', onclick: () => connect(true) }, icon('restart'), t('term.reconnect')));
+    open ? null : h('button', { class: 'btn sm', 'data-act': 'reconnect', onclick: () => connect(true) }, icon('restart'), t('term.reconnect')));
   const wrap = h('div', { class: 'term-wrap' }, bar, holder);
   container.append(wrap);
   term.open(holder);
@@ -53,14 +53,15 @@ export function mountTerminal(container, envId, { cmd, cwd } = {}) {
     if (cmd) q.set('cmd', JSON.stringify(cmd));
     if (cwd) q.set('cwd', cwd);
     setStatus('info spin', t('term.connecting'));
-    const s = ws = openWS(`/envs/${encodeURIComponent(envId)}/exec?${q}`);
+    const s = ws = open ? open(term.cols, term.rows) : openWS(`/envs/${encodeURIComponent(envId)}/exec?${q}`);
+    let exitCode, failure;
     s.onopen = () => { if (ws !== s) return; alive = true; setStatus('ok', t('term.connected')); term.focus(); };
     s.onmessage = (m) => {
       if (ws !== s) return;
       if (typeof m.data === 'string') {
         let x; try { x = JSON.parse(m.data); } catch { term.write(m.data); return; }
-        if (x.type === 'exit') { exited = true; term.write(`\r\n\x1b[90m${t('term.exited', { code: x.code ?? '?' })}\x1b[0m\r\n`); setStatus('', t('term.exitedShort', { code: x.code ?? '?' })); }
-        else if (x.type === 'error') { term.write(`\r\n\x1b[31m${x.message || 'error'}\x1b[0m\r\n`); setStatus('err', x.message || 'error'); }
+        if (x.type === 'exit') { exitCode = x.code; exited = true; term.write(`\r\n\x1b[90m${t('term.exited', { code: x.code ?? '?' })}\x1b[0m\r\n`); setStatus('', t('term.exitedShort', { code: x.code ?? '?' })); }
+        else if (x.type === 'error') { failure = x.message || 'error'; term.write(`\r\n\x1b[31m${failure}\x1b[0m\r\n`); setStatus('err', failure); }
         return;
       }
       term.write(new Uint8Array(m.data));
@@ -71,9 +72,10 @@ export function mountTerminal(container, envId, { cmd, cwd } = {}) {
       if (!alive) setStatus('err', t('term.failed'));
       else if (!exited) { setStatus('warn', t('term.closed')); term.write(`\r\n\x1b[90m${t('term.closedHint')}\x1b[0m\r\n`); }
       alive = false; exited = true;
+      onDisconnect?.(exitCode, failure);
     };
   }
-  term.onData((d) => { if (exited && !ws) { if (d === '\r') connect(true); return; } send(d); });
+  term.onData((d) => { if (exited && !ws) { if (!open && d === '\r') connect(true); return; } send(d); });
   term.onResize(({ cols, rows }) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'resize', cols, rows })); });
   // Ctrl+Shift+C / Ctrl+Shift+V like Windows Terminal; Ctrl+C copies when there is a selection.
   term.attachCustomKeyEventHandler((e) => {

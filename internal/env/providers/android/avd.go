@@ -162,6 +162,7 @@ func (a *avd) provision(ctx context.Context) error {
 	}
 	defer func() { <-sdkInstallSlot }()
 	if _, err := os.Stat(image); err != nil {
+		env.ReportProvisionStage(ctx, env.ProvisionDownload)
 		env.Logf(ctx, "info", "正在下载 Android 系统镜像 / downloading %s", imageID)
 		out, err := a.sdk.tool(ctx, a.home, a.sdk.sdkmanager, "", "--install", imageID)
 		if err != nil {
@@ -176,6 +177,7 @@ func (a *avd) provision(ctx context.Context) error {
 	}
 	// --force is confined to this environment's private AVD home and is used
 	// only if a prior attempt did not finish generating the configuration.
+	env.ReportProvisionStage(ctx, env.ProvisionCreate)
 	env.Logf(ctx, "info", "正在创建 Android 虚拟设备 / creating %s", a.name)
 	out, err := a.sdk.tool(ctx, a.home, a.sdk.avdmanager, "no\n",
 		"--silent", "create", "avd", "-n", a.name, "-k", imageID, "-d", "pixel_6", "--force")
@@ -246,6 +248,7 @@ func (a *avd) Start(ctx context.Context) error {
 	if !a.configured() {
 		return errors.New("Android 虚拟设备尚未创建 / virtual device was not provisioned")
 	}
+	env.ReportProvisionStage(ctx, env.ProvisionBoot)
 	d, err := a.connection(ctx)
 	if err != nil {
 		return err

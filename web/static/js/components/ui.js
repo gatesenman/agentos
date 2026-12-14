@@ -24,7 +24,7 @@ export function page({ title, crumbs = [], commands = [], body, flush = false })
 }
 // cmd({icon, text, onClick, disabled, accent, title, id}) -> <button class="cmd">
 export function cmd({ icon: ic, text, onClick, disabled, accent, title, id, hideText }) {
-  return h('button', { type: 'button', class: 'cmd' + (accent ? ' accent' : ''), disabled, title: title || text, 'aria-label': text, 'data-cmd': id || null, onclick: onClick },
+  return h('button', { type: 'button', class: 'cmd' + (accent ? ' primary' : ''), disabled, title: title || text, 'aria-label': text, 'data-cmd': id || null, onclick: onClick },
     ic ? icon(ic) : null, hideText ? null : h('span', {}, text));
 }
 

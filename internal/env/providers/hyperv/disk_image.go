@@ -56,6 +56,7 @@ func (c Config) validateDiskImage() error {
 func diskImageSource(ctx context.Context, c Config, dir string) (string, func(), error) {
 	cleanup := func() {}
 	if c.DiskImagePath != "" {
+		env.ReportProvisionStage(ctx, env.ProvisionCopyDisk)
 		st, err := os.Stat(c.DiskImagePath)
 		if err != nil || !st.Mode().IsRegular() {
 			return "", cleanup, errors.New("找不到虚拟磁盘文件 / virtual disk file is unavailable")
@@ -71,6 +72,7 @@ func diskImageSource(ctx context.Context, c Config, dir string) (string, func(),
 		return "", cleanup, err
 	}
 	cleanup = func() { _ = os.Remove(file.Name()) }
+	env.ReportProvisionStage(ctx, env.ProvisionPrepareImage)
 	env.Logf(ctx, "info", "解压 Ubuntu 预装系统盘 / extracting the Ubuntu system disk")
 	err = extractDesktopDisk(ctx, archive, file)
 	closeErr := file.Close()
@@ -101,6 +103,7 @@ func cachedDesktopDisk(ctx context.Context, root string) (string, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
+	env.ReportProvisionStage(ctx, env.ProvisionDownload)
 	env.Logf(ctx, "info", "下载 Ubuntu 预装系统盘 / downloading the Ubuntu system disk")
 	if err := downloadFile(ctx, ubuntuDesktopDiskURL, path); err != nil {
 		return "", err
@@ -120,6 +123,7 @@ func verifyDesktopDisk(ctx context.Context, path string) error {
 		return err
 	}
 	defer file.Close()
+	env.ReportProvisionStage(ctx, env.ProvisionVerify)
 	env.Logf(ctx, "info", "校验预装系统盘 SHA-256 / verifying system disk SHA-256")
 	h := sha256.New()
 	if _, err := io.Copy(h, &ctxReader{ctx: ctx, r: file}); err != nil {
