@@ -24,6 +24,7 @@ const routes = [
   ['/agents/:id', () => import('./pages/agents.js'), { nav: 'agents' }],
   ['/agents/:id/:tab', () => import('./pages/agents.js'), { nav: 'agents' }],
   ['/templates', () => import('./pages/templates.js'), { nav: 'templates' }],
+  ['/acp', () => import('./pages/acp.js'), { nav: 'templates' }],
   ['/settings', () => import('./pages/settings.js'), { nav: 'settings' }],
   ['/nodes/:id/desktop', () => import('./pages/desktop.js'), { nav: 'envs' }],
   ['/desktop', () => import('./pages/desktop.js'), { nav: 'envs' }],
@@ -286,4 +287,3 @@ async function isDesktopShell() {
   try { version = (await api('GET', '/version')).version; } catch {}
   render();
 })();
-

@@ -11,6 +11,7 @@ import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill } f
 import { logo, illustration } from './logos.js';
 
 const CAT_ORDER = ['system', 'desktop', 'agent', 'mobile', 'ai', 'import', 'agentos', 'ssh', 'vm', 'container'];
+const categoryOf = (p) => p?.category || 'other';
 const isWin = /Win/i.test(navigator.userAgent) || navigator.platform === 'Win32';
 const presetName = (p) => (getLang() === 'en' && p.name_en) || p.name;
 const needsConfig = (p) => (p?.provider === 'ssh' && p.config?.host === '')
@@ -46,10 +47,12 @@ function pickDefaultPreset(list, prePreset) {
 }
 
 export async function openEnvWizard({ provider: preType, preset: prePreset } = {}) {
-  const [provs, presetList] = await Promise.all([loadProviders().catch(() => []), loadPresets().catch(() => [])]);
+  const [provs, presets] = await Promise.all([loadProviders().catch(() => []), loadPresets().catch(() => [])]);
+  let presetList = presets;
   let step = 1, prov = provs.find((p) => p.type === preType) || null, form = null, created = null;
   let mode = presetList.length && !preType ? 'quick' : 'custom';
   let preset = pickDefaultPreset(presetList, prePreset);
+  let category = preset ? categoryOf(preset) : null;
   let formSeed = {}; // prefill for the custom form (from a preset)
   const name = h('input', { placeholder: t('wiz.namePh'), maxlength: 64, 'data-f': 'name' });
   const labels = h('input', { placeholder: 'team=ml, gpu=true', class: 'mono' });
@@ -57,6 +60,7 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   const testOut = h('div');
   const stepsEl = h('div', { class: 'steps' });
   const content = h('div', { class: 'wiz-body' });
+  const presetNote = h('div');
   const d = dialog({ title: t('wiz.title'), sub: t('wiz.sub'), wide: 'xwide', className: 'wizard', body: h('div', {}, stepsEl, content), buttons: [] });
 
   const STEPS = () => [t('wiz.s1'), t('wiz.s2'), t('wiz.s5')];
@@ -69,7 +73,12 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   }
   function modeSwitch() {
     if (!presetList.length) return null;
-    const b = (id, ic, label) => h('button', { type: 'button', class: mode === id ? 'on' : '', 'data-mode': id, onclick: () => { mode = id; show(); } }, icon(ic), label);
+    const b = (id, ic, label) => h('button', { type: 'button', class: mode === id ? 'on' : '', 'aria-pressed': mode === id ? 'true' : 'false', 'data-mode': id, onclick: () => {
+      if (mode === id) return;
+      mode = id;
+      show();
+      content.querySelector(`[data-mode="${id}"]`)?.focus({ preventScroll: true });
+    } }, icon(ic), label);
     return h('div', { class: 'seg wiz-mode' }, b('quick', 'zap', t('wiz.quick')), b('custom', 'sliders', t('wiz.custom')));
   }
   function step1() {
@@ -83,7 +92,8 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
       const r = await api('POST', '/providers/hyperv/repair-group');
       toast(r.message || (r.ok ? '修复完成，请注销后重新登录' : '修复失败'), !r.ok);
       if (r.need_relogin) toast('请注销并重新登录 Windows，新组权限才会生效');
-      await loadPresets(true).catch(() => {});
+      presetList = await loadPresets(true).catch(() => presetList);
+      preset = presetList.find((p) => p.id === preset?.id && p.available) || null;
       stepQuick();
     } catch (e) {
       toast('修复失败：' + (e.message || e), true);
@@ -91,17 +101,43 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   }
   function presetCard(p) {
     const on = preset?.id === p.id;
+    const reasonId = 'preset-reason-' + p.id;
     const tags = [...(p.tags || [])];
     if (p.fallback_note && p.available) tags.unshift(p.fallback_note);
-    return h('button', { type: 'button', class: 'gcard preset' + (on ? ' on' : '') + (p.available ? '' : ' unavailable'), 'data-preset': p.id, 'aria-disabled': p.available ? null : 'true',
-      title: p.available ? (p.fallback_note || '') : p.reason || '', onclick: () => { if (!p.available) { toast(p.reason || t('wiz.unavailable'), true); return; } preset = p; stepQuick(); }, ondblclick: () => { if (!p.available) return; preset = p; quickCreate(); } },
+    const select = h('button', { type: 'button', class: 'preset-select', 'data-preset': p.id, 'aria-pressed': on ? 'true' : 'false', 'aria-disabled': p.available ? null : 'true',
+      'aria-describedby': p.available ? null : reasonId,
+      title: p.available ? (p.fallback_note || '') : p.reason || '', onclick: () => {
+        if (!p.available) { toast(p.reason || t('wiz.unavailable'), true); return; }
+        selectPreset(p);
+      }, ondblclick: () => { if (p.available) quickCreate(); } },
     h('div', { class: 'gt' }, logo(p.icon || p.provider, 32), h('div', { class: 'grow' }, h('b', {}, presetName(p)))),
     h('div', { class: 'gd' }, presetDesc(p) || ''),
-    p.available ? h('div', { class: 'gf' }, tags.slice(0, 5).map((x) => h('span', { class: 'chip' + (x === p.fallback_note ? ' soft' : '') }, x)))
-      : h('div', { class: 'gna' }, icon('alert'), h('span', { class: 'grow' }, t('wiz.unavailableHint', { reason: p.reason || t('wiz.unavailable') })),
-        p.can_repair_group ? h('button', { type: 'button', class: 'btn sm', 'data-repair': 'hyperv-group', onclick: (e) => { e.preventDefault(); e.stopPropagation(); repairHyperVGroup(); } }, '一键修复权限') : null,
-        (p.help_url && !/evalcenter|download-windows|releases\.ubuntu|fedoraproject\.org\/.*iso/i.test(p.help_url)) ? h('a', { href: p.help_url, target: '_blank', rel: 'noopener', onclick: (e) => { e.stopPropagation(); if (window.agentosOpenExternal) { e.preventDefault(); window.agentosOpenExternal(p.help_url); } } }, t('wiz.help')) : null,
-        altOf(p) ? h('a', { href: '#', class: 'alt', 'data-alt': altOf(p).id, onclick: (e) => { e.preventDefault(); e.stopPropagation(); preset = altOf(p); stepQuick(); } }, t('wiz.altUse', { name: presetName(altOf(p)) })) : null));
+    p.available && tags.length ? h('div', { class: 'gf' }, tags.slice(0, 5).map((x) => h('span', { class: 'chip' + (x === p.fallback_note ? ' soft' : '') }, x))) : null);
+    const alt = altOf(p);
+    return h('div', { class: 'gcard preset' + (on ? ' on' : '') + (p.available ? '' : ' unavailable') }, select,
+      p.available ? null : h('div', { class: 'gna', id: reasonId }, icon('alert'),
+        h('span', {}, t('wiz.unavailableHint', { reason: p.reason || t('wiz.unavailable') }))),
+      p.available ? null : h('div', { class: 'preset-actions' },
+        p.can_repair_group ? h('button', { type: 'button', class: 'btn sm', 'data-repair': 'hyperv-group', onclick: repairHyperVGroup }, '一键修复权限') : null,
+        (p.help_url && !/evalcenter|download-windows|releases\.ubuntu|fedoraproject\.org\/.*iso/i.test(p.help_url)) ? h('a', { href: p.help_url, target: '_blank', rel: 'noopener', onclick: (e) => { if (window.agentosOpenExternal) { e.preventDefault(); window.agentosOpenExternal(p.help_url); } } }, t('wiz.help')) : null,
+        alt ? h('button', { type: 'button', class: 'link-row', 'data-alt': alt.id, onclick: () => selectPreset(alt) }, t('wiz.altUse', { name: presetName(alt) })) : null));
+  }
+  function selectPreset(p) {
+    if (preset?.id === p.id) return;
+    preset = p;
+    if (category !== categoryOf(p)) {
+      category = categoryOf(p);
+      stepQuick();
+      content.querySelector(`[data-preset="${CSS.escape(p.id)}"]`)?.focus();
+    } else {
+      for (const button of content.querySelectorAll('[data-preset]')) {
+        const on = button.dataset.preset === p.id;
+        button.setAttribute('aria-pressed', String(on));
+        button.closest('.gcard').classList.toggle('on', on);
+      }
+      updatePresetNote();
+      setQuickButtons();
+    }
   }
   function altOf(p) {
     if (!p.alt_preset) return null;
@@ -109,22 +145,38 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     return a && a.available ? a : null;
   }
   function stepQuick() {
-    if (preset && !preset.available) preset = null;
-    const isAdv = isAdvancedPreset;
     const groups = new Map();
-    for (const p of presetList) { const g = p.category || 'other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
-    for (const [, arr] of groups) arr.sort((a, b) => (isAdv(a) - isAdv(b)));
-    const order = [...groups.keys()].sort((a, b) => ((CAT_ORDER.indexOf(a) + 1 || 99) - (CAT_ORDER.indexOf(b) + 1 || 99)));
+    for (const p of presetList) {
+      const g = categoryOf(p);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(p);
+    }
+    const order = [...CAT_ORDER.filter((g) => groups.has(g)), ...[...groups.keys()].filter((g) => !CAT_ORDER.includes(g))];
+    if (!groups.has(category)) category = order[0];
+    const cards = (groups.get(category) || []).sort((a, b) => isAdvancedPreset(a) - isAdvancedPreset(b));
+    const categoryName = (g) => t('wiz.cat.' + (CAT_ORDER.includes(g) ? g : 'other'));
+    const categories = h('nav', { class: 'preset-categories', 'aria-label': t('wiz.categories') },
+      order.map((g) => h('button', { type: 'button', 'data-category': g, 'aria-pressed': g === category ? 'true' : 'false', onclick: () => {
+        if (category === g) return;
+        category = g;
+        preset = null;
+        stepQuick();
+        content.querySelector(`[data-category="${CSS.escape(g)}"]`)?.focus({ preventScroll: true });
+      } }, categoryName(g))));
     content.replaceChildren(...[modeSwitch(), h('p', { class: 'muted wiz-lead' }, t('wiz.quickHint')),
-      ...order.flatMap((g) => [h('div', { class: 'section-t' }, t('wiz.cat.' + g)), h('div', { class: 'gallery presets' }, groups.get(g).map(presetCard))]),
-      preset?.note ? h('div', { class: 'alert info', style: 'margin-top:12px' }, icon('info'), preset.note) : null,
-      presetList.some((x) => x.can_repair_group) ? h('div', { class: 'alert warn', style: 'margin-top:12px' }, icon('shield'),
-        h('span', { class: 'grow' }, '当前账户不在「Hyper-V Administrators」组；本机虚拟机可经 WSL QEMU 使用。也可一键修复组权限（需提权，注销后生效）。'),
-        h('button', { type: 'button', class: 'btn sm', onclick: () => repairHyperVGroup() }, '一键修复权限')) : null].filter(Boolean));
-    d.setButtons([
-      { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
-      { text: t('common.cancel'), id: 'cancel', disabled: busy },
-      quickAction()]);
+      h('div', { class: 'preset-browser' }, categories,
+        h('section', { class: 'preset-panel', 'aria-label': categoryName(category) },
+          h('h4', { class: 'section-t' }, categoryName(category)),
+          h('div', { class: 'gallery presets' }, cards.map(presetCard)),
+          presetNote,
+          cards.some((x) => x.can_repair_group) ? h('div', { class: 'alert warn' }, icon('shield'),
+            h('span', { class: 'grow' }, '当前账户不在「Hyper-V Administrators」组；本机虚拟机可经 WSL QEMU 使用。也可一键修复组权限（需提权，注销后生效）。'),
+            h('button', { type: 'button', class: 'btn sm', onclick: repairHyperVGroup }, '一键修复权限')) : null))].filter(Boolean));
+    updatePresetNote();
+    setQuickButtons();
+  }
+  function updatePresetNote() {
+    presetNote.replaceChildren(...(preset?.note ? [h('div', { class: 'alert info' }, icon('info'), preset.note)] : []));
   }
   function customizePreset() {
     if (!preset) return;
@@ -142,7 +194,10 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   }
   function setCreatingUI(on) {
     busy = on;
-    if (step !== 1 || mode !== 'quick') return;
+    content.inert = on;
+    setQuickButtons();
+  }
+  function setQuickButtons() {
     d.setButtons([
       { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
       { text: t('common.cancel'), id: 'cancel', disabled: busy },
@@ -160,6 +215,7 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     try {
       created = await api('POST', '/envs', { preset: preset.id }, ac ? { signal: ac.signal } : undefined);
       prov = provs.find((p) => p.type === preset.provider) || { type: preset.provider, name: presetName(preset) };
+      content.inert = false;
       busy = false;
       step = 3; show();
     } catch (e) {

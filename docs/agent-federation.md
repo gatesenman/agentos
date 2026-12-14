@@ -27,6 +27,25 @@ ACP development is winding down in favor of A2A. AgentOS still supports:
 
 Use this for existing BeeACP deployments until they migrate.
 
+## Agent Client Protocol (stdio)
+
+Open **Environment & AI Tools → ACP Agents** to browse the official ACP Registry or connect a custom adapter.
+Select a running computer with command execution and enter an absolute workspace path on that computer.
+Registry adapters distributed through npm or PyPI prefill the arguments and environment for `npx` or `uvx`.
+Install the corresponding runner on the selected computer first. For native binaries, select the target
+platform. AgentOS downloads the HTTPS package in the target environment, checks the SHA-256 digest when
+published by the registry, and reuses the local package on subsequent connections. Native downloads
+use curl and the platform's archive tools. You can also open the download link and enter the path to
+an existing installation. An updated AgentOS node is required when the environment runs commands
+through a node.
+
+The workbench negotiates ACP v1 or v2. Select ACP v1 explicitly for adapters that require a v1
+initialization request. It supports agent-managed login, text prompts, cancellation, permission
+decisions, and listing, resuming and closing sessions when advertised by the adapter. Advanced setup
+accepts the protocol's `mcpServers` JSON array. The protocol panel can send JSON-RPC requests,
+notifications, and responses for additional adapter operations. Client-side filesystem, terminal,
+and interactive terminal authentication are currently unavailable.
+
 ## HTTP API
 
 Base: `/api/v1/federation/agents` (auth required).

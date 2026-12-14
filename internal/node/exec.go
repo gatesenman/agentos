@@ -69,6 +69,18 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, append(env, "TERM=xterm-256color")
+	var stderrR *io.PipeReader
+	var stderrW *io.PipeWriter
+	if params["separate_stderr"] == "1" && params["tty"] != "1" {
+		c.SetWriteDeadline(deadline())
+		if err := c.WriteMessage(websocket.TextMessage, []byte(`{"type":"stdio_ready"}`)); err != nil {
+			return err
+		}
+		stderrR, stderrW = io.Pipe()
+		defer stderrR.Close()
+		defer stderrW.Close()
+		cmd.Stderr = stderrW
+	}
 	p, err := startExec(cmd, params["tty"] == "1", cols, rows)
 	if err != nil {
 		return sendErr(c, err)
@@ -80,6 +92,32 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 		defer wmu.Unlock()
 		c.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		return c.WriteMessage(t, b)
+	}
+	stderrDone := make(chan struct{})
+	if stderrR != nil {
+		go func() {
+			defer close(stderrDone)
+			buf := make([]byte, 4096)
+			for {
+				n, err := stderrR.Read(buf)
+				if n > 0 {
+					data, _ := json.Marshal(struct {
+						Type string `json:"type"`
+						Data []byte `json:"data"`
+					}{"stderr", buf[:n]})
+					if write(websocket.TextMessage, data) != nil {
+						p.Kill()
+						stderrR.Close()
+						return
+					}
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+	} else {
+		close(stderrDone)
 	}
 	outDone := make(chan struct{})
 	go func() { // output -> ws
@@ -124,6 +162,10 @@ func (n *Node) serveExec(ctx context.Context, c *websocket.Conn, params map[stri
 		}
 	}()
 	code, werr := p.Wait()
+	if stderrW != nil {
+		stderrW.Close()
+		<-stderrDone
+	}
 	select { // drain remaining output (pty readers may block: bounded wait)
 	case <-outDone:
 	case <-time.After(2 * time.Second):
@@ -157,7 +199,10 @@ func startPipes(cmd *exec.Cmd) (*pipeProc, error) {
 		return nil, err
 	}
 	pr, pw := io.Pipe()
-	cmd.Stdout, cmd.Stderr = pw, pw
+	cmd.Stdout = pw
+	if cmd.Stderr == nil {
+		cmd.Stderr = pw
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

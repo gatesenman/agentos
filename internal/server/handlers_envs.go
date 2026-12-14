@@ -145,6 +145,7 @@ func (s *Server) routesEnvs(mux *http.ServeMux, authed func(http.HandlerFunc) ht
 	mux.Handle("GET /api/v1/envs/{id}/files/content", withEnv(s.handleEnvGetFile))
 	mux.Handle("PUT /api/v1/envs/{id}/files/content", withEnv(s.handleEnvPutFile))
 	mux.Handle("GET /api/v1/envs/{id}/exec", withEnv(s.handleEnvExec))
+	mux.Handle("GET /api/v1/envs/{id}/acp", withEnv(s.handleEnvACP))
 	mux.Handle("GET /api/v1/envs/{id}/desktop", withEnv(s.handleEnvDesktop))
 	mux.Handle("GET /api/v1/envs/{id}/desktop/credentials", withEnv(s.handleEnvVNCCredentials))
 	mux.Handle("GET /api/v1/envs/{id}/screenshot", withEnv(s.handleEnvScreenshot))
@@ -1024,6 +1025,7 @@ type execCtl struct {
 	Rows    int    `json:"rows,omitempty"`
 	Code    *int   `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	Data    []byte `json:"data,omitempty"`
 }
 
 func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store.EnvRow) {
@@ -1063,7 +1065,10 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		return
 	}
 	defer ws.Close()
+	streamEnvExec(ctx, cancel, ws, sess, false)
+}
 
+func streamEnvExec(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn, sess env.ExecSession, separateStderr bool) {
 	var wmu sync.Mutex
 	write := func(t int, b []byte) error {
 		wmu.Lock()
@@ -1072,7 +1077,7 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		return ws.WriteMessage(t, b)
 	}
 	var outWG sync.WaitGroup
-	pump := func(rd io.Reader) {
+	pump := func(rd io.Reader, diagnostic bool) {
 		defer outWG.Done()
 		if rd == nil {
 			return
@@ -1081,8 +1086,14 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		for {
 			n, err := rd.Read(buf)
 			if n > 0 {
-				if write(websocket.BinaryMessage, append([]byte(nil), buf[:n]...)) != nil {
+				kind, data := websocket.BinaryMessage, buf[:n]
+				if diagnostic {
+					kind = websocket.TextMessage
+					data, _ = json.Marshal(execCtl{Type: "stderr", Data: data})
+				}
+				if write(kind, data) != nil {
 					cancel()
+					sess.Close()
 					return
 				}
 			}
@@ -1092,8 +1103,8 @@ func (s *Server) handleEnvExec(w http.ResponseWriter, r *http.Request, row store
 		}
 	}
 	outWG.Add(2)
-	go pump(sess.Stdout())
-	go pump(sess.Stderr())
+	go pump(sess.Stdout(), false)
+	go pump(sess.Stderr(), separateStderr)
 
 	go func() { // client -> process
 		stdin := sess.Stdin()
