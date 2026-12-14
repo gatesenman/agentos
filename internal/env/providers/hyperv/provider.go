@@ -223,6 +223,7 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	}
 
 	// 1. Boot media (Hyper-V path).
+	env.ReportProvisionStage(ctx, env.ProvisionPrepareImage)
 	c.Phase = PhaseDownload
 	var isoPath string
 	if c.usesDiskImage() {
@@ -268,6 +269,7 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	}
 
 	// 3. VM
+	env.ReportProvisionStage(ctx, env.ProvisionCreate)
 	c.Phase = PhaseCreate
 	switchName, err := ensureSwitch(ctx, c.SwitchName)
 	if err != nil {
@@ -303,6 +305,7 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 		"needs_iso": c.NeedsISO, "notes": c.Notes, "phase": phase})
 
 	// 4. boot (+ keystrokes for the installer boot menu on a fresh VM)
+	env.ReportProvisionStage(ctx, env.ProvisionBoot)
 	started := time.Now()
 	if strings.EqualFold(created.State, "Off") || created.State == "" {
 		env.Logf(ctx, "info", "启动虚拟机 / starting VM %s", c.VMName)
@@ -334,6 +337,7 @@ func (provider) Create(ctx context.Context, rec *env.Record) error {
 	}
 
 	// 5. wait for the unattended install + guest setup
+	env.ReportProvisionStage(ctx, env.ProvisionInstall)
 	env.Logf(ctx, "info", "%s", installBanner(c))
 	addr, err := waitGuestReady(ctx, &c, started)
 	if err != nil {

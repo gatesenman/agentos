@@ -544,7 +544,7 @@ func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request, row sto
 		err = h.Delete(dctx)
 	}
 	if err != nil && !errors.Is(err, env.ErrUnsupported) {
-		if purge || row.State != env.StateError || row.Provider == agentoslocal.Type || row.Provider == android.AVDType {
+		if purge || row.State != env.StateError || row.Provider == agentoslocal.Type || row.Provider == android.AVDType || row.Provider == "docker" {
 			m.log(row.ID, "error", "删除失败 / delete failed: "+err.Error())
 			envErr(w, err)
 			return
@@ -605,7 +605,7 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 	}
 	row = current
 	if start {
-		retryCreate := row.State == env.StateError && (row.Provider == android.AVDType || row.Provider == macosvm.Type)
+		provider, _ := env.Get(row.Provider)
 		var pending struct {
 			Backend       string `json:"backend"`
 			VMID          string `json:"vm_id"`
@@ -614,10 +614,9 @@ func (s *Server) envLifecycle(w http.ResponseWriter, r *http.Request, row store.
 			DiskImagePath string `json:"disk_image_path"`
 			Phase         string `json:"phase"`
 		}
-		if retryCreate || (row.Provider == hyperv.Type && json.Unmarshal(row.Config, &pending) == nil &&
+		if canRetryProvision(provider, row) || (row.Provider == hyperv.Type && json.Unmarshal(row.Config, &pending) == nil &&
 			((pending.NeedsISO && (pending.Backend == hyperv.BackendQEMUWSL || pending.VMID == "")) ||
 				((pending.DiskImage != "" || pending.DiskImagePath != "") && pending.Phase != hyperv.PhaseReady))) {
-			provider, _ := env.Get(row.Provider)
 			rec, err := m.full(row)
 			if err != nil {
 				envErr(w, err)
@@ -1326,6 +1325,17 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 		rec := row.Record
 		rec.Config = full
 		pctx := env.WithLogger(ctx, func(level, text string) { m.log(id, level, text) })
+		pctx = env.WithProvisionReporter(pctx, func(stage env.ProvisionStage) {
+			m.mu.Lock()
+			changed := m.busy[id] == "provisioning" && m.provisionStages[id] != stage
+			if changed {
+				m.provisionStages[id] = stage
+			}
+			m.mu.Unlock()
+			if changed {
+				m.publish(ctx, id, EventEnvUpdated)
+			}
+		})
 		if rec.Provider == hyperv.Type {
 			pctx = hyperv.WithQEMUPortLookup(pctx, func(ctx context.Context) (map[int]bool, error) {
 				return m.qemuReservedPorts(ctx, id)
@@ -1372,6 +1382,11 @@ func (m *envManager) provision(p env.Provider, id string, full json.RawMessage) 
 		}
 		row.UpdatedAt = time.Now().UTC()
 		m.es.UpdateEnv(finishCtx, row)
+		if cerr == nil {
+			m.mu.Lock()
+			delete(m.provisionStages, id)
+			m.mu.Unlock()
+		}
 		m.setBusy(id, "")
 		m.dropHandle(id)
 		m.refreshAndPublish(id)

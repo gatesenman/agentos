@@ -12,6 +12,21 @@ export const envGroup = (e) => e.provider_info?.group || t('envs.otherGroup');
 export const envIcon = (e) => kindIcon(e.provider_info?.kind);
 export const hasDesktopStream = (e) => hasCap(e, 'desktop.vnc') || hasCap(e, 'desktop.screen');
 export const isProvisioning = (e) => e.busy ? e.busy === 'provisioning' : e.state === 'creating';
+export function provisionStageLabel(e) {
+  const stage = e.provision_stage || (e.provider === 'hyperv' ? e.config?.phase : '');
+  switch (stage) {
+    case 'download': return t(e.config?.disk_image_path ? 'vm.phase.copyDisk' : 'vm.phase.download');
+    case 'verify': return t('vm.phase.verify');
+    case 'copy_disk': return t('vm.phase.copyDisk');
+    case 'prepare_image': return t('vm.phase.prepareMedia');
+    case 'create': return t(e.provider === 'hyperv' ? 'vm.phase.create' : 'wiz.creating');
+    case 'install': return t(e.provider === 'macosvm' ? 'vm.phase.macosInstall' : 'vm.phase.install');
+    case 'configure': return t('vm.phase.configure');
+    case 'boot': return t('vm.phase.boot');
+    case 'desktop': return t('vm.phase.desktop');
+    default: return t('vm.phase.prepare');
+  }
+}
 export const hasNativeConsole = (e) => e.provider === 'hyperv' && e.config?.backend !== 'qemu-wsl';
 export const canOpenDesktop = (e) => e.state === 'running' && !e.busy &&
   ![true, 'true'].includes(e.config?.needs_iso) && (hasDesktopStream(e) || hasNativeConsole(e));

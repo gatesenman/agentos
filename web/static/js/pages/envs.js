@@ -40,7 +40,7 @@ function desktopMode(e) {
 
 function desktopViewKey(e) {
   const mode = desktopMode(e);
-  return mode === 'installing' ? mode + ':' + (e.config?.phase || '') : mode;
+  return mode === 'installing' ? mode + ':' + (e.config?.phase || '') + ':' + (e.provision_stage || '') : mode;
 }
 const canPreviewDesktop = (e) => !MOCK && desktopMode(e) === 'console' && !e.busy && !tabState(e, 'desktop').disabled;
 
@@ -324,7 +324,7 @@ export default {
       const go = (tab) => { curTab = tab; nav(); showDetail(); };
       if (canLifecycle(e)) acts.push(e.state === 'running'
         ? h('button', { class: 'btn', 'data-act': 'stop', disabled: !!e.busy, onclick: () => envActions.stop(e) }, icon('stop'), t('cmd.stop'))
-        : h('button', { class: 'btn accent', 'data-act': 'start', disabled: e.state === 'creating' || !!e.busy, onclick: () => envActions.start(e) }, icon('play'), t('cmd.start')));
+        : h('button', { class: 'btn accent', 'data-act': 'start', disabled: e.state === 'creating' || !!e.busy, onclick: () => envActions.start(e) }, icon('play'), t(e.retry_provision ? 'vm.retryProvision' : 'cmd.start')));
       const deskOk = canOpenDesktop(e);
       acts.push(h('button', { class: 'btn' + (deskOk && !canLifecycle(e) ? ' accent' : ''), 'data-act': 'open-desktop', disabled: !deskOk, title: t('envs.openDesktop'), onclick: () => go('desktop') }, icon('screen'), t('envs.openDesktop')));
       if (curTab !== 'desktop' && canPreviewDesktop(e)) acts.push(h('button', { class: 'btn icon-only', 'data-act': 'preview-desktop', title: t('preview.title'), 'aria-label': t('preview.title'), onclick: () => previewDesktop(e) }, icon('eye')));

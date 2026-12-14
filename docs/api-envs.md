@@ -41,11 +41,12 @@ EnvView = Record (secrets stripped) + {"status": Status, "capabilities": [Capabi
          POST /envs/{id}/stacks/{stack}/install after the env is running.
 - GET    /envs/{id}                   -> EnvView
          A running Docker app can report `status.extra.service_url` when its application port is published on the local Docker host's loopback address.
+         During a provisioning attempt, `provision_stage` reports the current step. For a failed attempt it can show the last step reached in this server process. The same fields appear in `env.updated` events. A failed creation that supports retry sets `retry_provision`.
 - PATCH  /envs/{id} {name?, labels?, config?} -> EnvView
          Provider-owned config fields and the allocated VM storage root are preserved. QEMU machine settings are fixed at creation, with ISO fields editable when media is needed. Existing Docker apps keep their container startup configuration.
 - DELETE /envs/{id}?purge=1           -> 204 (purge = also delete underlying VM disks or container/instance data; without purge, VM and container resources stay on disk)
 - POST   /envs/{id}/start | /stop | /test       -> EnvView
-         Starting a WSL/QEMU VM waiting for an ISO returns 202 and resumes provisioning.
+         Start returns 202 when it resumes provisioning (for example a WSL/QEMU VM waiting for an ISO or a failed Docker creation). The environment ID stays the same.
 - POST   /envs/{id}/install-agentos  -> EnvView (bootstraps agentos node inside; sets node_id when it connects)
 - POST   /envs/{id}/join              -> {token, server_url, commands:{windows, linux, macos}}  (agentos-remote only; one-time join token)
 - GET    /envs/{id}/metrics?since=RFC3339 -> {latest: Metrics, samples:[{t, ...Metrics}]}

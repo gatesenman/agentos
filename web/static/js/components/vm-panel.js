@@ -3,6 +3,7 @@
 import { h, icon, toast, copyText } from '../util.js';
 import { api, on } from '../api.js';
 import { t } from '../i18n.js';
+import { provisionStageLabel } from './env-common.js';
 
 const enc = encodeURIComponent;
 const PHASES = ['download', 'create', 'install', 'configure', 'ready'];
@@ -76,7 +77,9 @@ export function vmProgressCard(e, { desktop = false } = {}) {
   const card = h('div', { class: 'card vm-progress', 'data-card': 'vm-progress' },
     h('div', { class: 'card-h' }, h('h3', {}, icon('install'), t(title)), h('span', { class: 'sp' }),
       h('a', { href: `#/envs/${enc(e.id)}/logs` }, t('tab.logs'))),
-    hv ? h('div', { class: 'vm-steps' }, steps) : null, last,
+    hv ? h('div', { class: 'vm-steps' }, steps) : null,
+    h('div', { class: 'small', 'data-provision-stage': '', 'aria-live': 'polite' }, provisionStageLabel(e)),
+    last,
     preview,
     preview && desktop && !usesQEMU(e) ? h('button', { class: 'btn sm', onclick: () => openNative(e, 'console') }, icon('popout'), t('vm.openConsole')) : null,
     h('div', { class: 'small muted', style: 'margin-top:6px' }, t('wiz.doneProvisioning')));

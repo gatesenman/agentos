@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -55,19 +54,28 @@ func resolveISO(ctx context.Context, c *Config) (path string, needsManual bool, 
 	sum := knownSHA256[name]
 	if st, e := os.Stat(dest); e == nil && st.Size() > 1<<20 {
 		if err := verifyCached(ctx, dest, sum); err != nil {
+			if ctx.Err() != nil {
+				return "", true, ctx.Err().Error(), nil
+			}
 			env.Logf(ctx, "warn", "缓存 ISO 校验失败，重新下载 / cached ISO failed verification: %v", err)
-			os.Remove(dest)
 		} else {
 			env.Logf(ctx, "info", "使用已缓存 ISO / cached ISO: %s (%.1f GB)", dest, float64(st.Size())/(1<<30))
 			return dest, false, "", nil
 		}
 	}
+	// An absent or replaced image cannot reuse a verification marker.
+	if err := os.Remove(dest + ".sha256ok"); err != nil && !os.IsNotExist(err) {
+		return "", false, "", err
+	}
+	env.ReportProvisionStage(ctx, env.ProvisionDownload)
 	env.Logf(ctx, "info", "下载安装镜像 / downloading ISO: %s", c.ISOURL)
 	if err := downloadFile(ctx, c.ISOURL, dest); err != nil {
 		return "", true, fmt.Sprintf("应用内下载 ISO 失败（%v）。请重试创建以自动续传；若本机已有镜像，可在高级选项填写 iso_path：%s", err, c.ISOURL), nil
 	}
 	if err := verifyCached(ctx, dest, sum); err != nil {
-		os.Remove(dest)
+		if ctx.Err() == nil {
+			os.Remove(dest)
+		}
 		return "", true, fmt.Sprintf("ISO 校验未完成，请重试自动下载 / ISO verification did not complete, retry the download: %v", err), nil
 	}
 	return dest, false, "", nil
@@ -79,9 +87,15 @@ func verifyCached(ctx context.Context, path, want string) error {
 		return nil
 	}
 	marker := path + ".sha256ok"
-	if b, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(b)) == want {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	stamp := fmt.Sprintf("%s %d %d\n", want, info.Size(), info.ModTime().UnixNano())
+	if b, err := os.ReadFile(marker); err == nil && string(b) == stamp {
 		return nil
 	}
+	env.ReportProvisionStage(ctx, env.ProvisionVerify)
 	env.Logf(ctx, "info", "校验 ISO SHA-256 / verifying %s", filepath.Base(path))
 	f, err := os.Open(path)
 	if err != nil {
@@ -96,7 +110,7 @@ func verifyCached(ctx context.Context, path, want string) error {
 	if !strings.EqualFold(got, want) {
 		return fmt.Errorf("SHA-256 %s ≠ %s", got, want)
 	}
-	return os.WriteFile(marker, []byte(want+"\n"), 0o644)
+	return os.WriteFile(marker, []byte(stamp), 0o644)
 }
 
 type ctxReader struct {
@@ -154,24 +168,33 @@ func downloadOnce(ctx context.Context, url, dest string) error {
 	}
 	defer resp.Body.Close()
 	flags := os.O_CREATE | os.O_WRONLY
+	var total int64
 	switch {
 	case resp.StatusCode == http.StatusPartialContent && have > 0:
+		var first, last int64
+		if _, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &first, &last, &total); err != nil ||
+			first != have || first > last || last >= total ||
+			(resp.ContentLength >= 0 && resp.ContentLength != last-first+1) {
+			return fmt.Errorf("invalid Content-Range %q for resume offset %d", resp.Header.Get("Content-Range"), have)
+		}
 		flags |= os.O_APPEND
 	case resp.StatusCode == http.StatusOK:
 		flags |= os.O_TRUNC
 		have = 0
+		total = resp.ContentLength
 	case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && have > 0:
-		return os.Rename(tmp, dest) // already complete
+		if resp.Header.Get("Content-Range") == fmt.Sprintf("bytes */%d", have) {
+			return os.Rename(tmp, dest) // server confirms the partial has the full length
+		}
+		// The partial belongs to a different-size file. Discard it and ask
+		// for a complete response. This can only recurse once (have == 0).
+		resp.Body.Close()
+		if err := os.Remove(tmp); err != nil {
+			return err
+		}
+		return downloadOnce(ctx, url, dest)
 	default:
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	total := have + resp.ContentLength
-	if cr := resp.Header.Get("Content-Range"); cr != "" {
-		if i := strings.LastIndex(cr, "/"); i >= 0 {
-			if n, err := strconv.ParseInt(cr[i+1:], 10, 64); err == nil {
-				total = n
-			}
-		}
 	}
 	f, err := os.OpenFile(tmp, flags, 0o644)
 	if err != nil {

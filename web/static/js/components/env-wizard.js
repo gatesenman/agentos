@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { t, getLang } from '../i18n.js';
 import { store, subscribe, providers as loadProviders, presets as loadPresets } from '../store.js';
 import { schemaForm, placeholder } from './ui.js';
-import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill, canOpenDesktop, isProvisioning } from './env-common.js';
+import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill, canOpenDesktop, isProvisioning, provisionStageLabel } from './env-common.js';
 import { logo, illustration } from './logos.js';
 
 const CAT_ORDER = ['system', 'desktop', 'mobile', 'ai', 'agent', 'import', 'connect', 'advanced'];
@@ -427,28 +427,40 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
       setTimeout(() => { location.assign('#/templates?env=' + encodeURIComponent(c.id)); });
       return false;
     };
-    let last;
+    let last, retryBase;
     const renderStatus = () => {
-      const e = store.envs.find((x) => x.id === created.id) || created;
+      const observed = store.envs.find((x) => x.id === created.id);
+      const e = (observed !== retryBase && observed) || created;
       if (e === last) return;
       last = e;
       const provisioning = isProvisioning(e);
       const failed = e.state === 'error';
-      const waitingForISO = e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true');
+      const waitingForISO = !provisioning && e.provider === 'hyperv' && (e.config?.needs_iso === true || e.config?.needs_iso === 'true');
       const ready = !failed && !provisioning && !waitingForISO;
       const desktop = canOpenDesktop(e) && !waitingForISO;
+      const retry = !e.busy && e.retry_provision && (!waitingForISO || !e.config?.iso_path);
       result.replaceChildren(
         ...(ready ? [illustration('done')] : []),
         h('h3', {}, t(provisioning ? 'wiz.creating' : waitingForISO ? 'vm.downloadPaused' : ready ? 'wiz.doneTitle' : 'wiz.doneFailed')),
-        h('p', {}, provisioning ? t('wiz.doneProvisioning')
+        h('p', {}, provisioning ? provisionStageLabel(e)
           : waitingForISO ? (e.config?.notes || t('desk.hypervNeedsISO'))
-          : failed ? (e.error || e.status?.message || t('wiz.doneFailedHint')) : t('wiz.doneMsg', { name: created.name })));
+          : failed ? (e.error || e.status?.message || t('wiz.doneFailedHint')) : t('wiz.doneMsg', { name: created.name })),
+        failed && e.provision_stage ? h('p', { class: 'small muted' }, provisionStageLabel(e)) : null);
       status.replaceChildren(envStatePill(e));
       d.setButtons([
         { text: t('wiz.doneAnother'), id: 'another', onClick: () => { d.close(e); setTimeout(() => openEnvWizard()); return false; } },
         { text: t('wiz.doneInstall'), id: 'install-tools', icon: 'install', disabled: !ready || e.state !== 'running' || !(e.capabilities || []).includes('exec'), onClick: goInstall },
         'sp',
-        { text: t(desktop ? 'envs.openDesktop' : 'wiz.doneDetails'), accent: true, id: 'done', icon: desktop ? 'screen' : 'right', onClick: () => { d.close(e); setTimeout(() => openCreated(e)); return false; } }]);
+        { text: t(desktop ? 'envs.openDesktop' : 'wiz.doneDetails'), accent: !retry, id: 'done', icon: desktop ? 'screen' : 'right', onClick: () => { d.close(e); setTimeout(() => openCreated(e)); return false; } },
+        ...(retry ? [{ text: t('vm.retryProvision'), accent: true, id: 'retry-provision', icon: 'play', onClick: async () => {
+          const before = store.envs.find((x) => x.id === e.id);
+          try {
+            created = await api('POST', `/envs/${encodeURIComponent(e.id)}/start`);
+            retryBase = before;
+            renderStatus();
+          } catch (error) { toast(error.message, true); }
+          return false;
+        } }] : [])]);
     };
     renderStatus();
     const unsubscribe = subscribe(renderStatus);
