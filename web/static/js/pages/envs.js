@@ -12,7 +12,7 @@ import { openEnvWizard, showJoinDialog } from '../components/env-wizard.js';
 import { openAgentDialog } from '../components/agent-dialog.js';
 import { logo } from '../components/logos.js';
 
-const TABS = ['overview', 'agents', 'terminal', 'files', 'desktop', 'logs', 'perf'];
+const TABS = ['overview', 'desktop', 'terminal', 'files', 'agents', 'logs', 'perf'];
 const TAB_ICON = { overview: 'info', agents: 'bot', terminal: 'terminal', files: 'folder', desktop: 'screen', logs: 'list', perf: 'pulse' };
 const enc = encodeURIComponent;
 const isBuiltin = (e) => e?.labels?.builtin === 'true' || e?.labels?.builtin === true;
@@ -364,7 +364,8 @@ function stacksCard(e) {
     if (body.isConnected) draw(stackCache.get(e.id));
   }
   draw(stackCache.get(e.id));
-  return h('div', { class: 'card' }, h('div', { class: 'card-h' }, h('h3', {}, t('envs.stacksTitle'))), body);
+  return h('div', { class: 'card' }, h('div', { class: 'card-h' }, h('h3', {}, t('envs.stacksTitle')),
+    e.state === 'running' ? h('a', { class: 'btn sm', href: '#/acp?env=' + enc(e.id) }, icon('plug'), t('acp.openForEnv')) : null), body);
 }
 
 // ---------- tab renderers: (box, env) -> cleanup | {destroy} ----------

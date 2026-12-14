@@ -10,8 +10,53 @@ import { schemaForm, placeholder } from './ui.js';
 import { GROUP_ORDER, groupLabel, kindIcon, capChip, joinPanel, envStatePill } from './env-common.js';
 import { logo, illustration } from './logos.js';
 
-const CAT_ORDER = ['system', 'desktop', 'agent', 'mobile', 'ai', 'import', 'agentos', 'ssh', 'vm', 'container'];
-const categoryOf = (p) => p?.category || 'other';
+const CAT_ORDER = ['system', 'desktop', 'mobile', 'ai', 'agent', 'import', 'connect', 'advanced'];
+function categoryOf(p) {
+  if (p.category === 'ssh' || p.category === 'agentos') return 'connect';
+  return CAT_ORDER.includes(p.category) ? p.category : 'advanced';
+}
+
+function methodOf(p) {
+  if (p.config?.disk_image) return 'preinstalled';
+  if (p.category === 'system') return 'install';
+  if (p.category === 'import') return 'import';
+  if (p.provider === 'ssh' || p.id === 'agentos-remote' || p.id === 'android-adb') return 'connect';
+  if (p.provider === 'android-avd') return 'mobileImage';
+  if (p.provider === 'iossim') return 'bootSimulator';
+  if (p.provider === 'docker') return p.config?.image && !p.config.image.startsWith('localhost/') ? 'pull' : 'build';
+  return 'create';
+}
+
+const RUNTIME_LABELS = {
+  docker: 'Docker',
+  hyperv: 'Hyper-V / WSL QEMU',
+  macosvm: 'Tart · Apple Silicon',
+  ssh: 'SSH',
+  android: 'ADB',
+  'android-avd': 'Android Emulator',
+  iossim: 'Xcode Simulator',
+  'agentos-local': 'AgentOS',
+  'agentos-remote': 'AgentOS',
+  virtualbox: 'VirtualBox',
+};
+const HOST_REQUIREMENTS = {
+  docker: 'docker',
+  hyperv: 'windows',
+  macosvm: 'mac',
+  ssh: 'ssh',
+  android: 'adb',
+  'android-avd': 'emulator',
+  iossim: 'xcode',
+  'agentos-remote': 'node',
+};
+const IMAGE_SOURCES = {
+  'hyperv-ubuntu-preinstalled': 'Canonical',
+  'hyperv-ubuntu-2404': 'Canonical',
+  'hyperv-windows11': 'Microsoft Evaluation Center',
+  'hyperv-fedora': 'Fedora Project',
+  'macos-vm-ipsw': 'Apple',
+};
+const catalogPresets = (presets) => presets.filter((p) => !['hyperv-macos', 'virtualbox'].includes(p.id));
 const isWin = /Win/i.test(navigator.userAgent) || navigator.platform === 'Win32';
 const presetName = (p) => (getLang() === 'en' && p.name_en) || p.name;
 const needsConfig = (p) => (p?.provider === 'ssh' && p.config?.host === '')
@@ -30,7 +75,7 @@ function isAdvancedPreset(p) {
 }
 function pickDefaultPreset(list, prePreset) {
   if (prePreset) {
-    const hit = list.find((p) => p.id === prePreset && p.available);
+    const hit = list.find((p) => p.id === prePreset);
     if (hit) return hit;
   }
   const system = list.find((p) => p.category === 'system' && p.available);
@@ -47,21 +92,24 @@ function pickDefaultPreset(list, prePreset) {
 }
 
 export async function openEnvWizard({ provider: preType, preset: prePreset } = {}) {
+  const stepsEl = h('div', { class: 'steps' });
+  const content = h('div', { class: 'wiz-body' },
+    h('div', { class: 'row muted', role: 'status' }, h('span', { class: 'spinner sm' }), t('wiz.loadingCatalog')));
+  const d = dialog({ title: t('wiz.title'), sub: t('wiz.sub'), wide: 'xwide', className: 'wizard',
+    body: h('div', {}, stepsEl, content), buttons: ['sp', { text: t('common.cancel'), id: 'cancel' }] });
   const [provs, presets] = await Promise.all([loadProviders().catch(() => []), loadPresets().catch(() => [])]);
-  let presetList = presets;
+  if (!d.root.isConnected) return;
+  let presetList = catalogPresets(presets);
   let step = 1, prov = provs.find((p) => p.type === preType) || null, form = null, created = null;
   let mode = presetList.length && !preType ? 'quick' : 'custom';
   let preset = pickDefaultPreset(presetList, prePreset);
-  let category = preset ? categoryOf(preset) : null;
+  let category = preset ? categoryOf(preset) : null, query = '';
   let formSeed = {}; // prefill for the custom form (from a preset)
   const name = h('input', { placeholder: t('wiz.namePh'), maxlength: 64, 'data-f': 'name' });
   const labels = h('input', { placeholder: 'team=ml, gpu=true', class: 'mono' });
   const nameErr = h('div', { class: 'err-msg' });
   const testOut = h('div');
-  const stepsEl = h('div', { class: 'steps' });
-  const content = h('div', { class: 'wiz-body' });
-  const presetNote = h('div');
-  const d = dialog({ title: t('wiz.title'), sub: t('wiz.sub'), wide: 'xwide', className: 'wizard', body: h('div', {}, stepsEl, content), buttons: [] });
+  const presetDetails = h('aside', { class: 'preset-details', 'aria-label': t('wiz.details') });
 
   const STEPS = () => [t('wiz.s1'), t('wiz.s2'), t('wiz.s5')];
   function drawSteps() {
@@ -92,94 +140,122 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
       const r = await api('POST', '/providers/hyperv/repair-group');
       toast(r.message || (r.ok ? '修复完成，请注销后重新登录' : '修复失败'), !r.ok);
       if (r.need_relogin) toast('请注销并重新登录 Windows，新组权限才会生效');
-      presetList = await loadPresets(true).catch(() => presetList);
-      preset = presetList.find((p) => p.id === preset?.id && p.available) || null;
+      presetList = await loadPresets(true).then(catalogPresets).catch(() => presetList);
+      preset = presetList.find((p) => p.id === preset?.id) || null;
       stepQuick();
     } catch (e) {
       toast('修复失败：' + (e.message || e), true);
     }
   }
-  function presetCard(p) {
-    const on = preset?.id === p.id;
-    const reasonId = 'preset-reason-' + p.id;
-    const tags = [...(p.tags || [])];
-    if (p.fallback_note && p.available) tags.unshift(p.fallback_note);
-    const select = h('button', { type: 'button', class: 'preset-select', 'data-preset': p.id, 'aria-pressed': on ? 'true' : 'false', 'aria-disabled': p.available ? null : 'true',
-      'aria-describedby': p.available ? null : reasonId,
-      title: p.available ? (p.fallback_note || '') : p.reason || '', onclick: () => {
-        if (!p.available) { toast(p.reason || t('wiz.unavailable'), true); return; }
-        selectPreset(p);
-      }, ondblclick: () => { if (p.available) quickCreate(); } },
-    h('div', { class: 'gt' }, logo(p.icon || p.provider, 32), h('div', { class: 'grow' }, h('b', {}, presetName(p)))),
-    h('div', { class: 'gd' }, presetDesc(p) || ''),
-    p.available && tags.length ? h('div', { class: 'gf' }, tags.slice(0, 5).map((x) => h('span', { class: 'chip' + (x === p.fallback_note ? ' soft' : '') }, x))) : null);
-    const alt = altOf(p);
-    return h('div', { class: 'gcard preset' + (on ? ' on' : '') + (p.available ? '' : ' unavailable') }, select,
-      p.available ? null : h('div', { class: 'gna', id: reasonId }, icon('alert'),
-        h('span', {}, t('wiz.unavailableHint', { reason: p.reason || t('wiz.unavailable') }))),
-      p.available ? null : h('div', { class: 'preset-actions' },
-        p.can_repair_group ? h('button', { type: 'button', class: 'btn sm', 'data-repair': 'hyperv-group', onclick: repairHyperVGroup }, '一键修复权限') : null,
-        (p.help_url && !/evalcenter|download-windows|releases\.ubuntu|fedoraproject\.org\/.*iso/i.test(p.help_url)) ? h('a', { href: p.help_url, target: '_blank', rel: 'noopener', onclick: (e) => { if (window.agentosOpenExternal) { e.preventDefault(); window.agentosOpenExternal(p.help_url); } } }, t('wiz.help')) : null,
-        alt ? h('button', { type: 'button', class: 'link-row', 'data-alt': alt.id, onclick: () => selectPreset(alt) }, t('wiz.altUse', { name: presetName(alt) })) : null));
+  function presetRow(p) {
+    return h('button', { type: 'button', class: 'preset-select', 'data-preset': p.id,
+      'aria-pressed': String(preset?.id === p.id), onclick: () => selectPreset(p) },
+    logo(p.icon || p.provider, 26), h('span', { class: 'preset-row-text' },
+      h('b', {}, presetName(p)), h('small', {}, t('wiz.method.' + methodOf(p)))),
+    p.available ? null : h('span', { class: 'preset-blocked' }, t('wiz.unavailable')));
   }
+
   function selectPreset(p) {
-    if (preset?.id === p.id) return;
     preset = p;
-    if (category !== categoryOf(p)) {
-      category = categoryOf(p);
-      stepQuick();
-      content.querySelector(`[data-preset="${CSS.escape(p.id)}"]`)?.focus();
-    } else {
-      for (const button of content.querySelectorAll('[data-preset]')) {
-        const on = button.dataset.preset === p.id;
-        button.setAttribute('aria-pressed', String(on));
-        button.closest('.gcard').classList.toggle('on', on);
-      }
-      updatePresetNote();
-      setQuickButtons();
+    category = categoryOf(p);
+    for (const button of content.querySelectorAll('[data-preset]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.preset === p.id));
     }
-  }
-  function altOf(p) {
-    if (!p.alt_preset) return null;
-    const a = presetList.find((x) => x.id === p.alt_preset);
-    return a && a.available ? a : null;
-  }
-  function stepQuick() {
-    const groups = new Map();
-    for (const p of presetList) {
-      const g = categoryOf(p);
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(p);
-    }
-    const order = [...CAT_ORDER.filter((g) => groups.has(g)), ...[...groups.keys()].filter((g) => !CAT_ORDER.includes(g))];
-    if (!groups.has(category)) category = order[0];
-    const cards = (groups.get(category) || []).sort((a, b) => isAdvancedPreset(a) - isAdvancedPreset(b));
-    const categoryName = (g) => t('wiz.cat.' + (CAT_ORDER.includes(g) ? g : 'other'));
-    const categories = h('nav', { class: 'preset-categories', 'aria-label': t('wiz.categories') },
-      order.map((g) => h('button', { type: 'button', 'data-category': g, 'aria-pressed': g === category ? 'true' : 'false', onclick: () => {
-        if (category === g) return;
-        category = g;
-        preset = null;
-        stepQuick();
-        content.querySelector(`[data-category="${CSS.escape(g)}"]`)?.focus({ preventScroll: true });
-      } }, categoryName(g))));
-    content.replaceChildren(...[modeSwitch(), h('p', { class: 'muted wiz-lead' }, t('wiz.quickHint')),
-      h('div', { class: 'preset-browser' }, categories,
-        h('section', { class: 'preset-panel', 'aria-label': categoryName(category) },
-          h('h4', { class: 'section-t' }, categoryName(category)),
-          h('div', { class: 'gallery presets' }, cards.map(presetCard)),
-          presetNote,
-          cards.some((x) => x.can_repair_group) ? h('div', { class: 'alert warn' }, icon('shield'),
-            h('span', { class: 'grow' }, '当前账户不在「Hyper-V Administrators」组；本机虚拟机可经 WSL QEMU 使用。也可一键修复组权限（需提权，注销后生效）。'),
-            h('button', { type: 'button', class: 'btn sm', onclick: repairHyperVGroup }, '一键修复权限')) : null))].filter(Boolean));
-    updatePresetNote();
+    drawPresetDetails();
     setQuickButtons();
   }
-  function updatePresetNote() {
-    presetNote.replaceChildren(...(preset?.note ? [h('div', { class: 'alert info' }, icon('info'), preset.note)] : []));
+
+  function openAlternative(p) {
+    preset = p;
+    category = categoryOf(p);
+    query = '';
+    stepQuick();
+    content.querySelector(`[data-preset="${CSS.escape(p.id)}"]`)?.focus();
+  }
+
+  function stepQuick() {
+    const order = CAT_ORDER.filter((g) => presetList.some((p) => categoryOf(p) === g));
+    if (!order.includes(category)) category = order[0];
+    const categoryName = (g) => t('wiz.cat.' + g);
+    const list = h('div', { class: 'preset-list' });
+    const heading = h('h4', { class: 'section-t', id: 'preset-panel-title', 'aria-live': 'polite' });
+    function drawResults() {
+      const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const items = (words.length ? presetList.filter((p) => {
+        const fields = [p.name, p.name_en, p.id, p.provider, RUNTIME_LABELS[p.provider],
+          p.config?.image, p.config?.guest_os, IMAGE_SOURCES[p.id],
+          categoryName(categoryOf(p)), t('wiz.method.' + methodOf(p)), ...(p.tags || [])];
+        const haystack = fields.filter(Boolean).join(' ').toLowerCase();
+        return words.every((word) => haystack.includes(word));
+      }) : presetList.filter((p) => categoryOf(p) === category)).sort((a, b) => b.available - a.available);
+      heading.textContent = words.length ? t('wiz.searchResults', { n: items.length }) : categoryName(category);
+      if (!items.some((p) => p.id === preset?.id)) preset = null;
+      list.replaceChildren(...(items.length ? items.map(presetRow) : [h('p', { class: 'muted preset-empty' }, t('wiz.noResults'))]));
+      for (const button of categories.querySelectorAll('button')) {
+        button.setAttribute('aria-pressed', String(!words.length && button.dataset.category === category));
+      }
+      drawPresetDetails();
+      setQuickButtons();
+    }
+    const search = h('input', { type: 'search', class: 'preset-search', value: query,
+      'aria-label': t('wiz.search'), placeholder: t('wiz.search'), oninput: (e) => {
+        query = e.target.value;
+        drawResults();
+      } });
+    const categories = h('nav', { class: 'preset-categories', 'aria-label': t('wiz.categories') },
+      order.map((g) => h('button', { type: 'button', 'data-category': g, onclick: () => {
+        category = g;
+        query = search.value = '';
+        if (preset && categoryOf(preset) !== category) preset = null;
+        drawResults();
+      } }, categoryName(g))));
+    content.replaceChildren(h('div', { class: 'preset-toolbar' }, modeSwitch(), search),
+      h('div', { class: 'preset-browser' }, categories,
+        h('section', { class: 'preset-panel', 'aria-labelledby': 'preset-panel-title' }, heading, list),
+        presetDetails));
+    drawResults();
+  }
+
+  function drawPresetDetails() {
+    const p = preset;
+    if (!p) {
+      presetDetails.replaceChildren(h('p', { class: 'muted preset-empty' }, t('wiz.selectPreset')));
+      return;
+    }
+    const method = methodOf(p);
+    const fallback = p.available && p.fallback_note;
+    const poweredBy = p.provider === 'hyperv' && fallback ? 'QEMU · WSL' : RUNTIME_LABELS[p.provider] || p.provider;
+    // Older servers may also append the fallback to the general note.
+    const note = fallback
+      ? (p.note === fallback ? '' : p.note?.replace(' · ' + fallback, ''))
+      : p.note;
+    const alt = presetList.find((candidate) => candidate.available && candidate.id === p.alt_preset);
+    const facts = [['method', t('wiz.method.' + method)], ['runtime', poweredBy]];
+    const host = HOST_REQUIREMENTS[p.provider];
+    if (host) facts.push(['host', t('wiz.host.' + host)]);
+    if (p.config?.cpus && p.config?.memory_mb) {
+      facts.push(['resources', t('wiz.resourceValues', { cpu: p.config.cpus, memory: p.config.memory_mb / 1024 })]);
+    }
+    if (p.config?.disk_gb) facts.push(['disk', p.config.disk_gb + ' GB']);
+    const source = IMAGE_SOURCES[p.id] || (method === 'pull' ? p.config.image : null)
+      || (method === 'build' ? t('wiz.source.bundled') : null)
+      || (method === 'mobileImage' ? t('wiz.source.android') : null);
+    if (source) facts.push(['image', source]);
+    const details = h('div', {},
+      h('h4', {}, presetName(p)),
+      h('p', { class: 'preset-desc' }, presetDesc(p)),
+      h('dl', { class: 'preset-facts' }, facts.flatMap(([label, value]) => [h('dt', {}, t('wiz.' + label)), h('dd', {}, value)])),
+      p.available ? null : h('div', { class: 'alert warn' }, icon('alert'), h('span', {}, p.reason || t('wiz.unavailable'))),
+      note ? h('p', { class: 'preset-note' }, note) : null,
+      h('div', { class: 'preset-actions' },
+        p.can_repair_group ? h('button', { type: 'button', class: 'btn sm', 'data-repair': 'hyperv-group', onclick: repairHyperVGroup }, t('wiz.repairHyperV')) : null,
+        !p.available && p.help_url && !/evalcenter|download-windows|releases\.ubuntu|fedoraproject\.org\/.*iso/i.test(p.help_url)
+          ? h('a', { href: p.help_url, target: '_blank', rel: 'noopener', onclick: (e) => { if (window.agentosOpenExternal) { e.preventDefault(); window.agentosOpenExternal(p.help_url); } } }, t('wiz.help')) : null,
+        !p.available && alt ? h('button', { type: 'button', class: 'link-row', 'data-alt': alt.id, onclick: () => openAlternative(alt) }, t('wiz.altUse', { name: presetName(alt) })) : null));
+    presetDetails.replaceChildren(details);
   }
   function customizePreset() {
-    if (!preset) return;
+    if (!preset?.available) return;
     prov = provs.find((p) => p.type === preset.provider) || null;
     if (!prov) { toast(t('wiz.noProvider'), true); return; }
     formSeed = { ...(preset.config || {}) }; form = null; name.value = ''; step = 2; show();
@@ -187,9 +263,13 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   let busy = false;
   function quickAction() {
     const configure = needsConfig(preset);
-    const action = configure ? 'wiz.next' : preset?.category === 'system' ? 'wiz.installSystem' : 'wiz.create';
+    const method = preset ? methodOf(preset) : null;
+    const action = configure ? 'wiz.configureAction'
+      : method === 'install' ? 'wiz.installSystem'
+      : method === 'preinstalled' || method === 'mobileImage' ? 'wiz.downloadStart'
+      : method === 'connect' ? 'wiz.connectAction' : 'wiz.create';
     return { text: t(busy ? 'wiz.creating' : action), accent: true,
-      icon: busy ? null : configure ? 'right' : 'plus', id: 'quick-create', disabled: !preset || busy,
+      icon: busy ? null : configure ? 'right' : 'plus', id: 'quick-create', disabled: !preset?.available || busy,
       onClick: async () => { await quickCreate(); return false; } };
   }
   function setCreatingUI(on) {
@@ -199,7 +279,7 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
   }
   function setQuickButtons() {
     d.setButtons([
-      { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
+      { text: t('wiz.customize'), icon: 'edit', id: 'customize', disabled: !preset?.available || needsConfig(preset) || busy, onClick: () => { customizePreset(); return false; } }, 'sp',
       { text: t('common.cancel'), id: 'cancel', disabled: busy },
       quickAction()]);
   }
@@ -375,7 +455,9 @@ export async function openEnvWizard({ provider: preType, preset: prePreset } = {
     catch (x) { join.replaceChildren(h('div', { class: 'alert err' }, icon('alert'), x.message)); }
   }
   if (prov) step = 2;
+  const focusCatalog = step === 1 && mode === 'quick' && d.foot.contains(document.activeElement);
   show();
+  if (focusCatalog) content.querySelector('.preset-search')?.focus();
   await d.done;
   return created;
 }
