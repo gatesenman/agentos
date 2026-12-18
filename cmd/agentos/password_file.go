@@ -12,7 +12,7 @@ func writeInitialAdminPasswordFile(serverDir, pw string) error {
 	if serverDir == "" || pw == "" {
 		return nil
 	}
-	if err := os.MkdirAll(serverDir, 0o755); err != nil {
+	if err := os.MkdirAll(serverDir, 0o700); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(serverDir, "initial-admin-password.txt"), []byte(pw+"\n"), 0o600)

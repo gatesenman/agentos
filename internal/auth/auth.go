@@ -300,8 +300,8 @@ func (m *Manager) ValidNodeToken(ctx context.Context, token string) bool {
 // and finally the "token" query parameter (for WebSocket clients that cannot
 // set headers).
 func TokenFromRequest(r *http.Request) string {
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return strings.TrimPrefix(h, "Bearer ")
+	if h := r.Header.Get("Authorization"); len(h) >= 7 && strings.EqualFold(h[:7], "Bearer ") {
+		return strings.TrimSpace(h[7:])
 	}
 	if c, err := r.Cookie(SessionCookie); err == nil {
 		return c.Value
